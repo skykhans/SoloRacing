@@ -4,7 +4,7 @@ export const routes = [
   { name:'蔚蓝海岸', region:'意大利', title:'Costa Azzurra', weather:0, description:'海湾长弯与临海村落', points:[
     [0,8,160],[185,7,160],[310,10,123],[430,15,138],[526,18,70],[495,22,-30],[352,26,-101],[292,24,-199],[203,21,-203],
     [119,16,-80],[20,15,-67],[-129,20,-170],[-249,22,-138],[-302,17,-39],[-441,14,4],[-485,12,76],[-409,9,141],[-195,8,160]] },
-  { name:'东京夜线', region:'日本', title:'Tokyo Express', weather:2, description:'霓虹高架与隧道直道',points:[
+  { name:'北京夜线', region:'中国', title:'Beijing Nights', weather:2, description:'国贸天际线与高架隧道',points:[
     [0,16,200],[315,16,200],[435,18,188],[488,18,124],[488,14,-152],[415,11,-210],[147,12,-210],[71,15,-162],[-7,21,-72],[-211,23,-72],[-278,18,-125],[-396,12,-125],[-465,11,-55],[-465,10,123],[-389,13,200],[-215,16,200]] },
   { name:'赤峰山道', region:'中国', title:'Red Peak Pass', weather:1, description:'连续发卡弯与陡坡',points:[
     [0,20,236],[176,24,236],[308,32,209],[370,37,160],[342,42,101],[111,52,81],[62,56,33],[106,60,-11],[341,68,-27],[404,74,-91],[351,80,-165],[190,85,-190],[80,81,-156],[-45,74,-189],[-174,67,-166],[-235,62,-76],[-349,55,-61],[-392,50,4],[-346,44,58],[-164,37,69],[-132,32,118],[-214,27,191],[-157,21,230]] },
@@ -36,13 +36,14 @@ export function circuit(id) {
   }
   function track(d,lane=0) {
     const t=((d/length)%1+1)%1*n,i=Math.floor(t),a=at(i),b=at(i+1),f=t-i
-    const dx=a.dx+(b.dx-a.dx)*f,dz=a.dz+(b.dz-a.dz)*f
+    const vx=a.dx+(b.dx-a.dx)*f,vz=a.dz+(b.dz-a.dz)*f
+    const norm=Math.sqrt(vx*vx+vz*vz),dx=vx/norm,dz=vz/norm
     return {x:a.x+(b.x-a.x)*f-dz*lane,y:a.y+(b.y-a.y)*f,z:a.z+(b.z-a.z)*f+dx*lane,
       slope:a.slope+(b.slope-a.slope)*f,bend:a.bend+(b.bend-a.bend)*f,dx,dz}
   }
   // A local projection keeps the lap index continuous even at a hairpin or driving in reverse.
   function project(x,z,d) {
-    for(let i=0;i<2;i++) {
+    for(let i=0;i<3;i++) {
       const q=track(d)
       const l=(z-q.z)*q.dx-(x-q.x)*q.dz
       d+=((x-q.x)*q.dx+(z-q.z)*q.dz)/(1-q.bend*l)
@@ -53,9 +54,9 @@ export function circuit(id) {
   function targetSpeed(d,grip=13) {
     let limit=99
     for(let s=0;s<330;s+=8) {
-      if(2*grip*.76*s>limit*limit)break
+      if(2*grip*.57*s>limit*limit)break
       const bend=Math.abs(at(Math.round(((d+s)%length)/step)).bend)
-      limit=Math.min(limit,Math.sqrt(grip/bend+2*grip*.76*s))
+      limit=Math.min(limit,Math.sqrt(grip/bend+2*grip*.57*s))
     }
     return limit
   }

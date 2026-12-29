@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-  <title>Solo Racing · 蔚蓝海岸</title>
+  <title>Solo Racing · 北京街头</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23fe263c' d='M1 34 15 6h10L11 34zm14 0L29 6h10L25 34z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./src/style.css">
 </head>
@@ -16,6 +16,7 @@
         <b>SOLO<span>RACING</span></b>
       </div>
       <div class="tabs">
+        <button id="explore"><i data-icon="pin"></i>街头</button>
         <button id="courses"><i data-icon="flag"></i>赛道</button>
         <button id="garage"><i data-icon="car"></i>车库</button>
         <button id="career"><i data-icon="cup"></i>生涯</button>
@@ -34,9 +35,15 @@
         <button id="start" class="primary"><i data-icon="flag"></i><strong>开始比赛</strong><i data-icon="fast"></i></button>
         <button id="help"><i data-icon="gamepad"></i>操作说明</button>
       </div>
-      <button id="vehicle"></button>
+      <div class="vehicle-row"><button id="vehicle"></button><button id="preview"><i data-icon="camera"></i>实机预览</button></div>
     </section>
     <footer>
+      <div class="city-info">
+        <button id="contracts"><i data-icon="flag"></i><span>街头任务<b id="jobCount"></b></span></button>
+        <button id="collection"><i data-icon="car"></i><span>车库收藏<b id="owned"></b></span></button>
+        <button id="account"><i data-icon="cup"></i><span>生涯进度<b id="progress"></b></span></button>
+        <span>可用余额<b id="wallet"></b></span>
+      </div>
       <div class="options">
         <button id="mode"><i data-icon="cup"></i><span>比赛模式<b></b></span><i data-icon="down"></i></button>
         <button id="laps"><i data-icon="repeat"></i><span>比赛圈数<b></b></span><i data-icon="down"></i></button>
@@ -47,6 +54,10 @@
   </main>
   <section id="game" hidden>
     <canvas id="view"></canvas>
+    <section id="studio" hidden>
+      <div class="shop-title"><button class="icon" id="leavePreview" aria-label="返回主菜单" data-icon="left"></button>北京街头 · 实机预览</div>
+      <div class="preview-controls"><span><i data-icon="repeat"></i>拖动环视</span><button id="portrait">车手近景</button><button id="onFoot">步行探索</button><button id="driveNow">上车驾驶</button></div>
+    </section>
     <section id="showroom" hidden>
       <div class="shop-title"><button class="icon" id="leaveGarage" aria-label="退出车库" data-icon="left"></button>赛车车库</div>
       <aside id="catalog"></aside>
@@ -54,13 +65,19 @@
       <div id="models"></div>
     </section>
     <div id="hud">
+      <div id="streetUI">
+        <div class="mission"><b id="objective"></b><span id="direction"></span></div>
+        <div id="pursuit"></div><div id="notice"></div>
+        <button id="openMap" aria-label="地图和任务"><canvas id="streetMap" width="384" height="384"></canvas><b id="area"></b></button>
+        <button id="getIn"></button>
+      </div>
       <div class="ranking"><span id="position"></span><span id="lap"></span></div>
       <div class="timing"><b id="clock"></b><span id="previous"></span></div>
       <div class="tools"><button class="icon" id="camera" aria-label="切换视角" data-icon="camera"></button><button class="icon" id="pause" aria-label="暂停" data-icon="pause"></button></div>
       <svg class="map" id="radar" viewBox="0 0 195 79"></svg>
       <div class="speedometer"><div id="gear"></div><b id="speed"></b><small>km/h</small><div class="meter"><div id="rpm"></div></div></div>
       <div id="gap"></div><div id="sectors"></div><div id="aids"></div><div id="signals"></div><div id="count"></div><div id="hint"></div><div id="flash"></div>
-      <div class="touch"><button data-key="KeyA" data-icon="left" aria-label="左转"></button><button data-key="KeyD" data-icon="right" aria-label="右转"></button><button data-key="KeyQ">−</button><button data-key="KeyE">+</button><button data-key="Space">手刹</button><button data-key="KeyX">倒车</button><button data-key="KeyS">刹车</button><button data-key="KeyW">油门</button></div>
+      <div class="touch"><button data-key="KeyA" data-icon="left" aria-label="左转"></button><button data-key="KeyD" data-icon="right" aria-label="右转"></button><button data-key="KeyQ">−</button><button data-key="KeyE">+</button><button data-key="Space">手刹</button><button data-key="ShiftLeft">奔跑</button><button data-key="KeyX">倒车</button><button data-key="KeyS">刹车</button><button data-key="KeyW">油门</button></div>
     </div>
     <section id="playback" hidden>
       <span>赛事回放</span>

@@ -45,8 +45,8 @@ export function postProcess(renderer,camera) {
         #include <colorspace_fragment>
       }`
   }))
-  renderer.toneMapping=T.AgXToneMapping
-  renderer.toneMappingExposure=1.38
+  renderer.toneMapping=T.NeutralToneMapping
+  renderer.toneMappingExposure=1.12
   function resize(high) {
     const scale=Math.min(devicePixelRatio,Math.sqrt((high?2200000:930000)/(innerWidth*innerHeight)))
     const w=Math.round(innerWidth*scale),h=Math.round(innerHeight*scale)
@@ -93,7 +93,42 @@ export function racingLine(circuit) {
   return {mesh,update}
 }
 
-export function particles(scene,wet,shadow) {
+function tyreMarks(scene,wet) {
+  const capacity=1600,points=new T.BufferAttribute(new Float32Array(capacity*18),3).setUsage(T.DynamicDrawUsage)
+  const geo=new T.BufferGeometry().setAttribute('position',points)
+  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x080a0d,side:T.DoubleSide,transparent:true,opacity:wet?.32:.6,depthWrite:false}))
+  mesh.frustumCulled=false;scene.add(mesh)
+  const prev=[]
+  let cursor=0,owner
+  return (car,delta)=>{
+    if(delta<0)cursor=0
+    if(car!==owner || delta<0 || delta>.3)prev.length=0
+    owner=car
+    if(car && delta>0)car.wheels.forEach((w,i)=>{
+      if(!car.grounded || car.speed<3 || w.compression<=-.154 || !(w.slip>.19 || car.brake && car.speed>15 || wet && car.speed>20)){
+        prev[i]=null;return
+      }
+      const side=i%2?.892:-.892,along=i<2?1.38:-1.38
+      const c=Math.cos(car.yaw),s=Math.sin(car.yaw)
+      const p=w.contact??{x:car.x+c*along-s*side,y:car.y-.51+w.compression+along*Math.sin(car.pitch)-side*Math.sin(car.roll),z:car.z+s*along+c*side}
+      const a=[p.x+s*.122,p.y+.033,p.z-c*.122],b=[p.x-s*.122,p.y+.033,p.z+c*.122]
+      const old=prev[i]
+      if(old){
+        const d=Math.hypot(old.x-p.x,old.z-p.z)
+        if(d<.13)return
+        if(d<12){
+          const offset=cursor++%capacity*18
+          points.array.set([...old.a,...old.b,...a,...a,...old.b,...b],offset)
+          points.addUpdateRange(offset,18);points.needsUpdate=true
+        }
+      }
+      prev[i]={a,b,x:p.x,z:p.z}
+    })
+    geo.setDrawRange(0,Math.min(cursor,capacity)*6)
+  }
+}
+export function particles(scene,wet) {
+  const marks=tyreMarks(scene,wet)
   const drops=new Float32Array(950*6)
   for(let i=0;i<drops.length;i+=6) {
     const x=Math.random()*44-22,y=Math.random()*21,z=Math.random()*55-27.5
@@ -106,32 +141,33 @@ export function particles(scene,wet,shadow) {
   const sparks=new T.Points(new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(Array.from({length:135},()=>Math.random()-.5),3)),
     new T.PointsMaterial({color:new T.Color(6,1.5,.12),size:.067}))
   scene.add(sparks)
-  const smokeMap=shadow.clone()
   const canvas=document.createElement('canvas');canvas.width=canvas.height=64
   const ctx=canvas.getContext('2d'),gradient=ctx.createRadialGradient(32,32,0,32,32,32)
   gradient.addColorStop(0,'#ffffffec');gradient.addColorStop(1,'#fff0');ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64)
-  smokeMap.source=new T.Source(canvas);smokeMap.needsUpdate=true
+  const smokeMap=new T.CanvasTexture(canvas)
   const smoke=Array.from({length:24},()=>{
     const sprite=new T.Sprite(new T.SpriteMaterial({map:smokeMap,transparent:true,opacity:.33,depthWrite:false}))
     sprite.visible=false;scene.add(sprite);return sprite
   })
   let last=0,index=0
-  return (race,q)=>{
+  return (race,q,walking)=>{
     const p=race.player,t=race.elapsed,delta=clamp(t-last,0,.1)
+    marks(walking?null:p,t-last)
     if(wet){
-      rain.visible=!(race.circuit.id===1 && p.distance%race.circuit.length>530 && p.distance%race.circuit.length<795)
+      rain.visible=!(race.circuit?.id===1 && p.distance%race.circuit.length>530 && p.distance%race.circuit.length<795)
       rain.position.set(p.x,q.y-5,p.z)
       const attr=rain.geometry.attributes.position
       for(let i=0;i<drops.length;i+=6){drops[i+1]=(drops[i+1]+21-delta*23)%21;drops[i+4]=drops[i+1]+.56}
       attr.needsUpdate=true
     }
-    sparks.visible=race.impact>.06
+    sparks.visible=!walking&&race.impact>.06
     if(sparks.visible) {
-      sparks.position.set(p.x-Math.sign(p.lane)*q.dz,q.y+.46,p.z+Math.sign(p.lane)*q.dx)
+      const x=p.hitX*1.9,z=p.hitZ
+      sparks.position.set(p.x+x*Math.cos(p.yaw)-z*Math.sin(p.yaw),q.y+.46,p.z+x*Math.sin(p.yaw)+z*Math.cos(p.yaw))
       sparks.scale.setScalar(3.2-2*race.impact)
       sparks.rotation.y=t*5
     }
-    if(p.speed>5 && (p.slip>.37 || wet) && t>last) {
+    if(!walking && p.grounded && p.speed>5 && (p.slip>.37 || wet) && t>last) {
       const s=index%2?1:-1,sprite=smoke[index++%smoke.length]
       sprite.visible=true;sprite.userData.time=t
       sprite.position.set(p.x-1.6*Math.cos(p.yaw)-s*Math.sin(p.yaw),q.y+.25,p.z-1.6*Math.sin(p.yaw)+s*Math.cos(p.yaw))

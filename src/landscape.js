@@ -1,6 +1,19 @@
 // Roadside scenery is partitioned in 100 m cells so distant detail can be culled.
 export function populate({id,length,track,random,item,box,cube,rock,pine,roof,light,grass,night}) {
   const coast=id===0,city=id===1,peak=id===2,royal=id===3,desert=id===4
+  if(city) {
+    // Flared crown and tapered waist of the Guomao skyline.
+    for(let i=0;i<72;i++) {
+      const w=23+10*((i-37)/36)**2
+      box(0x28435c,356,-65,i*2,w,2.05,w)
+      light(i>66?0xffc059:0x689abb,356,-65,i*2+.8,w+.13,i>66?1.2:.12,w+.13)
+    }
+    for(let i=0;i<51;i++) {
+      const offset=i*.32
+      for(const lane of [56+offset,113-offset])box(0x24394f,335,lane,i*1.6,16,1.66,18)
+      if(i>43)box(0x4d667d,335,84,i*1.6,24,1.66,18)
+    }
+  }
   function tree(d,lane) {
     const h=5+random()*7
     box(0x493727,d,lane,h*.35,.31,h*.78,.31)
@@ -28,14 +41,14 @@ export function populate({id,length,track,random,item,box,cube,rock,pine,roof,li
         box(0x252737,d,0,8.9,23,1,5.5)
         for(const s of [-1,1]) {
           box(0x394259,d,11.42*s,4.2,1.7,8.5,5.5)
-          light(s<0?0x11cee7:0xfa195b,d,10.51*s,2.04,.12,.18,5.5)
+          light(s<0?0xffaa39:0x71bdff,d,10.51*s,2.04,.12,.18,5.5)
           light(0xd8faff,d,6*s,8.2,.22,.15,3.3)
         }
       } else if(d%24===0) for(const s of [-1,1]) {
-        const h=13+Math.floor(random()*16)*4
+        const h=13+Math.floor(random()*(d<430?5:16))*4
         const lane=28+random()*8
         box(random()>.5?0x222739:0x343747,d,s*lane,h/2-6,16,h+12,17)
-        const neon=[0x40efff,0xff2861,0x7c5cff,0xffbb51][Math.floor(random()*4)]
+        const neon=[0x68bffc,0xffcd79,0x8caee4,0xffbb51][Math.floor(random()*4)]
         for(let y=4;y<h-1;y+=4) {
           const color=random()<.6?0xa1bdd8:0xfbd6a2
           for(let j=-2;j<=2;j++)if(random()>.36)light(color,d+j*3,s*(lane-8.07),y,.17,1,2)
@@ -43,7 +56,7 @@ export function populate({id,length,track,random,item,box,cube,rock,pine,roof,li
         light(neon,d,s*(lane-8.19),h-.4,.32,.45,17)
         if(d%48===0)light(neon,d-7,s*(lane-8.14),h*.5,.25,h,.54)
       }
-      if(!tunnel)for(const s of [-1,1])light(s===1?0x2be2ff:0xfc2981,d,10.29*s,.97,.09,.06,4.5)
+      if(!tunnel)for(const s of [-1,1])light(s===1?0xffb542:0xff4929,d,10.29*s,.97,.09,.06,4.5)
       continue
     }
     if(royal && (d<205 || d>length-195)) {

@@ -21,19 +21,22 @@ function box(name,w,h,l,x,y,z,r=.012,...rot) {
 }
 function pipe(name,points,radius=.008) {
   const path=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)))
-  add(name,new T.TubeGeometry(path,points.length*4,radius,8))
+  add(name,new T.TubeGeometry(path,Math.max(8,points.length+3),radius,7))
 }
 function skin(name,rows) {
-  const indices=[],n=rows[0].length
+  const groups=new Map(),n=rows[0].length
   for(let i=0;i<rows.length-1;i++)for(let j=0;j<n-1;j++) {
     const a=i*n+j
-    indices.push(a,a+n,a+1,a+n,a+n+1,a+1)
+    const part=typeof name==='function'?name(i,j):name
+    if(!part)continue
+    if(!groups.has(part))groups.set(part,[])
+    groups.get(part).push(a,a+n,a+1,a+n,a+n+1,a+1)
   }
   const geo=new T.BufferGeometry()
   geo.setAttribute('position',new T.Float32BufferAttribute(rows.flat(2),3))
-  geo.setIndex(indices)
+  geo.setIndex([...groups.values()].flat())
   geo.computeVertexNormals()
-  add(name,geo)
+  for(const [part,indices] of groups){geo.setIndex(indices);add(part,geo)}
 }
 const sample=(n,fn)=>Array.from({length:n+1},(_,i)=>fn(i/n))
 const smooth=(a,b,x)=>T.MathUtils.smoothstep(x,a,b)
@@ -53,89 +56,194 @@ async function save(file) {
   console.log(file,triangles,'triangles')
   pieces.clear()
 }
-for(let id=0;id<4;id++) {
-  const top=[1.35,1.49,1.4,1.19][id],start=[-1.17,-1.35,-1.04,-1.58][id]
-  const end=[1.59,1.98,1.56,1.26][id],roof=[.56,1.34,.78,.32][id]
-  const nose=[.55,.65,.63,.445][id],trunk=[.89,1,.86,.8][id]
-  const shoulder=z=>.766+.08*Math.exp(-(((Math.abs(z)-1.38)/.48)**2))+(nose-.766)*(1-smooth(-2.32,-1.38,z))+(trunk-.77)*smooth(.5,2.25,z)
-  const width=z=>.978+.087*Math.exp(-(((Math.abs(z)-1.38)/.46)**2))-.135*(1-smooth(-2.33,-1.68,z))-.04*smooth(1.85,2.24,z)
-  const arch=z=>Math.sqrt(Math.max(0,.424**2-(Math.abs(z)-1.38)**2))
-  const profile=(u,z)=>{
-    const v=Math.abs(u),w=width(z),y=shoulder(z)
-    const floor=.146+smooth(.875,.956,Math.abs(z))*(1-smooth(1.804,1.902,Math.abs(z)))*.215+arch(z)
-    const shoulderDrop=smooth(.66,.85,v)*.047
-    const t=smooth(.84,1,v)
-    const x=w*(v<.84?v*1.14:.958+.042*Math.sin((v-.84)*14))
-    return [Math.sign(u)*x,T.MathUtils.lerp(y-.024*v*v-shoulderDrop+.035*Math.exp(-(((v-.71)/.1)**2)),floor,t),z]
+const {abs,sin,cos,PI}=Math
+const mix=T.MathUtils.lerp
+const bell=(x,w)=>Math.exp(-((x/w)**2))
+// The scanned GT is built separately from its source GLB by scripts/gt.js.
+for(let id=1;id<4;id++) {
+  const top=[1.346,1.49,1.416,1.208][id],start=[-1.14,-1.29,-1.11,-1.55][id]
+  const end=[1.79,2.035,1.66,1.32][id],roof=[.41,1.13,.69,.27][id]
+  const nose=[.624,.7,.664,.529][id],trunk=[.998,1.042,.949,.891][id]
+  const front=-2.34,rear=2.29
+  // Wrap the entire fascia, including the light housings, around the corners of the body.
+  function wrap(x,y,z){
+    const r=abs(x),aft=z>0
+    const round=(aft?.09:.13)*r*r+.19*r**10
+    const inset=.024*bell(y-.57,.13)+.072*bell(y-.16,.12)
+    return [x,y,z-Math.sign(z)*smooth(1.84,2.28,abs(z))*(round+inset)]
   }
-  const rows=sample(192,t=>sample(48,u=>profile(2*u-1,-2.32+4.54*t)))
-  skin('Paint',rows)
-  for(const row of [rows[0],rows.at(-1)])skin('Paint',[row,row.map(([x,,z])=>[x,.156,z])])
-  const glass=(u,z)=>{
-    const a=clamped((z-start)/(-.26-start)),b=clamped((end-z)/(end-roof))
-    const rise=Math.min(1-(1-a)**1.38,1-(1-b)**1.3)
-    const height=(top-shoulder(z))*rise
-    return [(.858-.178*rise)*u,shoulder(z)+height*(1-.082*u*u-.25*u**10)-.012,z]
+  const width=z=>.966+.104*bell(z-1.38,.62)+.083*bell(z+1.38,.58)-.048*smooth(1.94,2.34,abs(z))
+  const deck=z=>.817+(nose-.817)*(1-smooth(-2.61,-.91,z))+(trunk-.817)*smooth(.16,2.55,z)-.048*bell(z-front,.069)-.023*bell(z-rear,.043)
+  const shoulder=z=>deck(z)+.145*bell(z+1.38,.49)+.06*bell(z-1.38,.49)+.038
+  function upper(u,z){
+    const v=abs(u),y=mix(deck(z),shoulder(z),smooth(.49,.84,v))
+    return y-.028*v*v-.058*smooth(.88,1,v)+.012*bell(v-.55,.036)*smooth(.4,1.13,abs(z))-.031*bell(v-.69,.098)*bell(z+1.6,.74)
   }
-  function clamped(x){return T.MathUtils.clamp(x,0,1)}
-  const cabin=sample(80,t=>{
-    const z=start+(end-start)*t
-    return [[-.856,shoulder(z)-.058,z],...sample(32,u=>glass(u*2-1,z)),[.856,shoulder(z)-.058,z]]
+  function edge(z){
+    const h=abs(abs(z)-1.38)
+    return .143+(1-smooth(.404,.466,h))*.218+Math.sqrt(Math.max(0,.414**2-h*h))
+  }
+  function sideX(y,z){
+    const sill=smooth(.14,.36,y),door=bell(z-.1,.91)
+    return width(z)-(.018+.045*door)*(1-sill)-.042*door*bell(y-.376,.142)+.012*bell(y-.705,.045)-.02*smooth(upper(1,z)-.054,upper(1,z),y)
+  }
+  const hf=(u,z)=>wrap(u*width(z)*.98,upper(u,z),z)
+  const side=(s,y,z,bias=0)=>wrap(s*(sideX(y,z)+bias),y,z)
+  const shell=sample(202,t=>{
+    const z=mix(front,rear,t)
+    const flank=s=>sample(15,k=>side(s,mix(upper(1,z),edge(z),k),z)).slice(1)
+    return [...flank(-1).reverse(),...sample(52,k=>hf(2*k-1,z)),...flank(1)]
   })
-  skin('Glass',cabin)
-  skin('Paint',sample(24,t=>sample(32,u=>{const [x,y,z]=glass(2*u-1,-.265+(roof+.268)*t);return [x,y+.012,z]})))
-  for(const s of [-1,1]) {
-    pipe('Paint',sample(26,t=>glass(s*.944,start+(end-start)*t)),.038)
-    pipe('Paint',sample(14,t=>glass(s*.91,roof+(end-roof)*t)),id===1?.06:.088)
-    pipe('Rubber',[[s*.69,top-.1,roof-.17],[s*.77,1.01,roof-.2],[s*.86,.76,roof-.22]],.033)
-    pipe('Carbon',[[s*.85,.81,-.72],[s*.984,.89,-.75],[s*1.064,.901,-.743]],.023)
-    box('Paint',.21,.116,.17,s*1.094,.93,-.738,.056)
-    box('Glass',.167,.083,.018,s*1.1,.93,-.657)
-    box('Carbon',.11,.098,1.9,s*.964,.161,0,.03)
-    pipe('Rubber',[[s*.866,.756,start+.19],[s*.98,.63,-.835],[s*.99,.26,-.72],[s*.989,.246,.55],[s*.998,.626,.742],[s*.87,.765,.75]],.007)
-    box('Carbon',.03,.041,.16,s*.993,.644,.448,.015)
-    for(const z of [-1.38,1.38]) {
-      pipe('Carbon',sample(26,t=>{const v=z-.422*Math.cos(t*Math.PI);return [s*width(v)*.986,.368+.425*Math.sin(t*Math.PI),v]}),.018)
+  const doorPart=(s,material)=>(s<0?'Left':'Right')+material
+  skin((i,j)=>{
+    const [x,y,z]=shell[i][j]
+    if(z<-.87 || z>.72)return 'Paint'
+    if(j>=18 && j<64)return null
+    if(y>.214 && z>-.87+.12*smooth(.55,.22+1,.99-y) && z<.72-.27*smooth(.15,.56,.7-y))return doorPart(Math.sign(x),'Paint')
+    return 'Paint'
+  },shell)
+  box('Carbon',1.74,.09,2.24,0,.17,0)
+  box('Carbon',1.71,.27,.38,0,.663,-.8,.073)
+  box('Carbon',.26,.32,1.52,0,.32,0,.052)
+  box('Metal',.16,.013,.31,0,.485,-.11)
+  box('Carbon',.064,.139,.064,0,.55,-.12,.03)
+  add('Rubber',new T.TorusGeometry(.174,.017,12,56),-.434,.727,-.49,-.39)
+  box('Carbon',.322,.054,.041,-.434,.727,-.49)
+  box('Metal',.07,.054,.043,-.434,.727,-.49)
+  for(const s of [-1,1]){
+    const x=s*.437
+    box('Rubber',.54,.155,.61,x,.309,.113,.071)
+    box('Carbon',.489,.566,.135,x,.601,.398,.066,-.24)
+    box('Rubber',.318,.226,.139,x,.934,.475,.062,-.15)
+    for(const a of [-1,1]){
+      box('Rubber',.109,.49,.177,x+.2*a,.597,.33,.043,-.25)
+      pipe('Paint',[[x+.212*a,.4,.23],[x+.212*a,.628,.286],[x+.195*a,.809,.336]],.007)
     }
-    if(id!==1)for(let j=0;j<4;j++)box('Carbon',.028,.038,.275,s*1.006,.45+j*.053,.736,.009,-.15,.036*s)
-    for(let j=0;j<6;j++)box('Carbon',.255,.023,.044,s*.453,shoulder(-1.74+j*.068)+.003,-1.74+j*.068,.009,.15)
-    const lights=sample(16,t=>[s*(.45+.424*t),nose-.087+.115*t,-2.325+.334*t*t])
-    pipe('Carbon',lights,.068)
-    pipe('Head',lights.map(([x,y,z])=>[x,y+.032,z-.054]),.018)
-    box('Carbon',.356,.165,.09,s*.708,.301,-2.311,.035,0,-s*.176)
-    for(let j=0;j<3;j++)box('Metal',.272,.009,.026,s*.713,.256+j*.046,-2.36,.004,0,-s*.176)
-    const y=trunk-.125
-    if(id===2)for(const x of [.58,.81])add('Tail',new T.TorusGeometry(.084,.017,8,40),s*x,y,2.269)
-    else {
-      const light=sample(13,t=>[s*(.28+.65*t),y+.044*t+.08*t**6*(id===3?-1:1),2.267-.05*t**8])
-      pipe('Tail',light,.021)
-      pipe('Tail',light.slice(5).map(([x,y,z])=>[x,y-.058,z]),.009)
+    box(doorPart(s,'Carbon'),.076,.506,1.294,s*.854,.509,-.081,.038)
+    box(doorPart(s,'Metal'),.064,.04,.29,s*.801,.604,-.23,.016)
+    box(doorPart(s,'Rubber'),.107,.058,.845,s*.785,.462,-.082,.022)
+    add(doorPart(s,'Rubber'),new T.CylinderGeometry(.092,.092,.035,32),s*.806,.38,-.526,0,0,PI/2)
+  }
+  for(const z of [front,rear])skin('Paint',sample(22,t=>sample(64,i=>{
+    const u=i*2-1,y=mix(.143,upper(u,z),t)
+    return wrap(u*sideX(y,z),y,z)
+  })))
+  // Continuous greenhouse, narrowing from the belt line to the roof rails.
+  function windowPoint(u,z){
+    const a=T.MathUtils.clamp((z-start)/(-.16-start),0,1),b=T.MathUtils.clamp((end-z)/(end-roof),0,1)
+    const rise=Math.min(1-(1-a)**1.58,1-(1-b)**1.62)
+    const base=deck(z)-.019+.033*(1-u*u)
+    const x=(.883-.191*rise)*u
+    const height=top-.033*((z-.15)/1.19)**2-base
+    return [x,base+rise*height*(1-.137*u*u-.055*u**10),z]
+  }
+  const belt=(s,z)=>[s*.895,deck(z)-.032,z]
+  const offset=(p,h)=>[p[0],p[1]+h,p[2]]
+  const cabin=sample(92,t=>{
+    const z=mix(start,end,t)
+    const flank=s=>sample(8,k=>{
+      const p=windowPoint(s,z),v=belt(s,z)
+      return [mix(p[0],v[0],k)+s*.019*sin(PI*k),mix(p[1],v[1],k),z]
+    }).slice(1)
+    return [...flank(-1).reverse(),...sample(34,i=>windowPoint(i*2-1,z)),...flank(1)]
+  })
+  skin((i,j)=>{
+    const z=cabin[i][0][2]
+    return z>-.87 && z<Math.min(.72,roof-.045) && (j<8 || j>=42)?doorPart(j<8?-1:1,'Glass'):'Glass'
+  },cabin)
+  const roofStart=-.229
+  skin('Paint',sample(22,t=>sample(30,i=>offset(windowPoint(i*2-1,mix(roofStart,roof,t)),.009))))
+  for(let j=1;j<11;j++)pipe('Rubber',sample(10,i=>offset(windowPoint(i*1.57-.785,mix(roof,end,j/12)),.002)),.0017)
+  const lampY=trunk-.161
+  for(const s of [-1,1]){
+    const rail=sample(29,t=>windowPoint(s,mix(start,end,t)))
+    pipe('Paint',rail,.032)
+    pipe('Rubber',sample(24,t=>windowPoint(s*.94,mix(start,end,t))),.006)
+    pipe('Carbon',sample(23,t=>[s*.903,upper(.91,mix(start,end,t))+.006,mix(start,end,t)]),.012)
+    const pillar=roof-.045
+    pipe('Carbon',[windowPoint(s,pillar),[s*.825,(top+deck(pillar))/2-.058,pillar-.066],[s*.899,deck(pillar),pillar-.128]],.031)
+    skin('Paint',sample(24,t=>{
+      const z=mix(roof,end,t),lower=mix(roof+.47,end,t)
+      return [offset(windowPoint(s*.835,z),.008),offset(windowPoint(s,z),.016),[s*.901,deck(lower)+.028,lower],[s*.935,deck(lower)-.022,lower]]
+    }))
+    pipe(doorPart(s,'Carbon'),[[s*.858,.814,-.747],[s*.966,.899,-.769],[s*1.069,.916,-.766]],.021)
+    box(doorPart(s,'Carbon'),.226,.097,.159,s*1.069,.928,-.736,.046,0,-s*.21)
+    box(doorPart(s,'Paint'),.23,.077,.146,s*1.068,.957,-.746,.039,0,-s*.21)
+    box(doorPart(s,'Metal'),.174,.076,.018,s*1.078,.935,-.66,.007,0,-s*.21)
+    skin('Carbon',sample(36,t=>{
+      const z=mix(-.928,.928,t),w=width(z)
+      return [[s*(w-.083),.21,z],[s*(w+.017),.148,z],[s*(w+.014),.112,z],[s*.83,.109,z]]
+    }))
+    const door=new T.CatmullRomCurve3([[.818,-.87],[.672,-.873],[.41,-.812],[.27,-.753],[.232,-.62],[.23,.35],[.322,.578],[.734,.725],[.878,.725]].map(([y,z])=>new T.Vector3(0,y,z)))
+    pipe(doorPart(s,'Rubber'),door.getPoints(78).map(({y,z})=>side(s,y,z,.002)),.0035)
+    pipe(doorPart(s,'Metal'),sample(8,t=>side(s,.717,.357+t*.156,.009)),.012)
+    pipe('Rubber',sample(24,t=>hf(s*(.567+.064*t),mix(front+.088,start,t))),.004)
+    for(const center of [-1.38,1.38]){
+      const lip=sample(62,t=>{
+        const z=center-.459+.918*t,y=edge(z)
+        return [side(s,y+.016,z),side(s,y,z,.01),side(s,y-.013,z,.006),[s*.81,y-.013,z]]
+      })
+      skin('Carbon',lip);pipe('Paint',lip.map(r=>r[1]),.009)
     }
-    const exhaust=[.134,.707,.666,.24][id]
-    add('Metal',new T.TorusGeometry(.087,.012,12,48),s*exhaust,.272,2.327)
-    add('Rubber',new T.CylinderGeometry(.084,.087,.09,40),s*exhaust,.272,2.28,Math.PI/2)
-    for(const x of [.39,.515,.866]) box('Carbon',.029,.214,.478,x*s,.208,2.1,.009,-.21)
-    box('Wing',.054,.45,.14,s*.52,trunk+.206,1.969,.01,.264)
-    box('Wing',.043,.183,.437,s*1.072,trunk+.422,2.016,.012,-.103)
+    // Dark lens, double light guides, short diagonal return at the outer edge.
+    const tail=(t,k,d=0)=>wrap(s*(.176+.74*t-.047*k*t**5),lampY+.028*t+.068*k+.046*t**6,rear+.013+d)
+    skin('Lens',sample(40,t=>sample(6,i=>tail(t,i*2-1))))
+    if(id===2) {
+      for(const x of [.545,.793])pipe('Tail',sample(40,t=>wrap(s*(x+.079*cos(PI*2*t)),lampY+.016+.073*sin(PI*2*t),rear+.037)),.014)
+    }else{
+      for(const k of [-.55,.55])pipe('Tail',sample(27,t=>tail((k<0?.15:.025)+t*(k<0?.8:.925),k,.017)),.011)
+      pipe('Tail',sample(8,i=>tail(.95,i*1.1-.55,.017)),.011)
+    }
+    pipe('Rubber',sample(32,t=>wrap(s*(.439+.137*t),mix(trunk-.024,.566,t),rear+.003)),.003)
+    pipe('Tail',sample(12,t=>wrap(s*(.691+t*.187),.459+.025*t,rear+.011)),.009)
+    const exhaust=[.69,.68,.684,.226][id]
+    for(const x of [exhaust-.083,exhaust+.083]){
+      const [a,b,c]=wrap(s*x,.252,rear+.049)
+      add('Metal',new T.TorusGeometry(.068,.009,12,44),a,b,c)
+      add('Rubber',new T.CylinderGeometry(.066,.066,.124,40),a,b,c-.063,PI/2)
+    }
+    for(const x of [.127,.251,.387])box('Carbon',.02,.138,.38,x*s,.183,2.113,.006,-.144)
+    // Recesses follow the curved front panel, including each daytime running light.
+    const lens=(t,h,d=0)=>wrap(s*(.442+.444*t-.028*h),nose-.13+.084*t+.056*h,front-.014-d)
+    skin('Glass',sample(28,t=>sample(5,k=>lens(t,k*2-1))))
+    pipe('Head',sample(25,t=>lens(.048+.891*t,.61,.012)),.011)
+    for(let j=0;j<3;j++)pipe('Head',sample(5,t=>lens(.298+.214*j+.086*t,-.255,.009)),.014)
+    const air=(t,h,d=0)=>wrap(s*(.584+.289*t+.052*h),.283+.093*h+.018*t,front-.015-d)
+    skin('Rubber',sample(24,t=>sample(8,k=>air(t,k*2-1))))
+    for(const k of [-.63,-.18,.27,.72])pipe('Carbon',sample(12,t=>air(t,k,.014)),.012)
+    const rise=id===3?.29:.206
+    skin('Wing',sample(5,i=>{
+      const y=trunk-.055+i*(rise+.055),x=s*(.57+.068*i),z=1.928+i*.081
+      return [[x-.023,y,z-.084],[x+.023,y,z-.084],[x+.023,y,z+.075],[x-.023,y,z+.075],[x-.023,y,z-.084]]
+    }))
+    box('Wing',.022,.111,.258,s*.982,trunk+rise+.056,2.002,.009,-.16)
     for(const [name,min,max] of [['Stripe',.05,.163],['Edge',.189,.206]]) {
-      for(const [a,b] of [[-2.315,start],[-.257,roof],[end,2.217]])skin(name,sample(28,t=>sample(3,u=>{
-        const z=a+t*(b-a),x=s*T.MathUtils.lerp(min,max,u)
-        const y=a===-.257?glass(x/.68,z)[1]+.018:profile(x/(width(z)*1.14),z)[1]+.005
-        return [x,y,z]
+      for(const [a,b] of [[front+.006,start],[roofStart,roof],[end,rear-.006]])skin(name,sample(32,t=>sample(3,u=>{
+        const z=mix(a,b,t),x=s*mix(min,max,u)
+        return a===roofStart?offset(windowPoint(x/.692,z),.013):offset(hf(x/(width(z)*.98),z),.004)
       })))
     }
   }
-  box('Wing',2.151,.058,.315,0,trunk+.42,2.012,.021,-.1)
-  box('Wing',2.15,.041,.042,0,trunk+.454,2.166)
-  box('Carbon',1.886,.07,4.524,0,.142,-.016,.03)
-  box('Carbon',1.91,.06,.305,0,.151,-2.26,.026)
-  box('Rubber',.97,.21,.076,0,.306,-2.321,.035)
-  box('Carbon',1.926,trunk-.445,.095,0,(trunk+.332)/2,2.178,.045)
-  box('Carbon',1.864,.237,.212,0,.265,2.165,.06)
-  box('Rubber',1.52,.167,.028,0,.51,2.242,.013)
-  for(let j=0;j<5;j++)box('Carbon',1.5,.009,.021,0,.444+.034*j,2.258,.004)
-  box('Tail',.237,.018,.032,0,.401,2.273)
-  if(id===3)box('Tail',.62,.029,.031,0,trunk-.125,2.252)
+  skin('Wing',sample(48,i=>{
+    const u=2*i-1,x=u*.984,y=trunk+(id===3?.29:.206)+.049*u**4,z=2.031-.043*u*u
+    return [[x,y,z-.125],[x,y+.029,z-.112],[x,y+.049,z+.106],[x,y+.043,z+.126],[x,y+.014,z+.081],[x,y,z-.125]]
+  }))
+  box('Carbon',1.693,.042,3.987,0,.142,-.016,.019)
+  skin('Carbon',sample(52,i=>{
+    const u=i*2-1,x=u*.963
+    return [[x,.146,-1.924],wrap(x,.166,front-.077),wrap(x,.121,front-.079),[x,.12,-1.91]]
+  }))
+  skin('Rubber',sample(36,i=>sample(12,t=>wrap((2*i-1)*(.548-.101*t),.176+(nose-.383)*t,front-.016))))
+  for(let j=0;j<7;j++)pipe('Carbon',sample(24,i=>wrap((2*i-1)*(.526-.014*j),.197+(nose-.412)*j/7,front-.025)),.008)
+  skin('Carbon',sample(54,i=>{
+    const u=i*2-1,x=u*.949,y=.41-.083*u**6
+    return [wrap(.89*x,y+.019,rear+.004),wrap(.91*x,y,rear+.028),wrap(x,.147,rear+.047),[x,.114,1.914]]
+  }))
+  pipe('Carbon',sample(42,i=>wrap((i*2-1)*.576,.533+.033*(2*i-1)**4,rear+.004)),.003)
+  for(let j=-1;j<=1;j++)pipe('Metal',[[.036*j-.016,lampY-.026,rear+.005],[.036*j+.016,lampY+.026,rear+.006]],.009)
+  box('Rubber',.437,.128,.038,0,.523,rear+.007)
+  box('Plate',.404,.102,.014,0,.523,rear+.033)
+  if(id===3)pipe('Tail',sample(12,i=>wrap(.376*i-.188,lampY+.036,rear+.033)),.011)
   await save('body'+id)
 }
 
@@ -151,7 +259,9 @@ for(const side of [-1,1]) {
 for(let j=-2;j<=2;j++)ring('Rubber',.35,.015,j*.042)
 hub('Carbon',.27,.034,.139)
 hub('Disc',.222,.02,.159)
-hub('Metal',.064,.061,.177)
+hub('Metal',.066,.052,.177)
+hub('Carbon',.032,.012,.208)
+hub('Metal',.019,.013,.21)
 for(let j=0;j<32;j++) {
   const t=2*Math.PI*j/32
   for(const r of [.167,.199])add('Carbon',new T.CylinderGeometry(.006,.006,.003,6),.17,r*Math.cos(t),r*Math.sin(t),0,0,Math.PI/2)
@@ -160,8 +270,8 @@ for(let j=0;j<5;j++) {
   const t=j*2*Math.PI/5
   add('Carbon',new T.CylinderGeometry(.009,.009,.008,6),.21,.042*Math.cos(t),.042*Math.sin(t),0,0,Math.PI/2)
   for(let i=0;i<3;i++) {
-    const angles=i===1?[t,t+.26]:[t]
-    for(const a of angles)box('Rim'+i,.018,[.039,.014,.064][i],.224,.191,-.155*Math.sin(a),.155*Math.cos(a),.006,a+(i===2?.27:0))
+    const angles=i===2?[t]:[t,t+(i===1?.31:.155)]
+    for(const a of angles)box('Rim'+i,.018,[.021,.016,.053][i],.224,.191,-.155*Math.sin(a),.155*Math.cos(a),.006,a+(i===2?.27:i===0?(a===t?.081:-.081):.09))
   }
 }
 await save('wheel')

@@ -1,13 +1,12 @@
 import { circuits, clamp, wrap } from './track.js'
 import { spec, factory } from './career.js'
-import { createWorld, attachCar, drive, wheels, dt } from './physics.js'
+import { createWorld, attachCar, drive, wheels, dt, vehicleState, rotation, syncCar, impact, driveOpponent } from './physics.js'
 
 function entrant(id,vehicle,circuit,solo) {
   const grid=id?id-1:solo?0:5
   const distance=-3-grid*7,lane=solo?0:grid%2?-2.35:2.35
   const q=circuit.track(distance,lane)
-  return {id,spec:vehicle,distance,lane,x:q.x,z:q.z,yaw:Math.atan2(q.dz,q.dx),angle:0,speed:0,gear:1,rpm:980,
-    shifting:0,steer:0,slip:0,heat:0,ax:0,ay:0,wheels:wheels(),splits:[],brake:false,path:lane}
+  return {...vehicleState(vehicle,q.x,q.z,Math.atan2(q.dz,q.dx),q),id,distance,lane,splits:[],path:lane}
 }
 
 export class Race {
@@ -22,7 +21,7 @@ export class Race {
     this.others=solo?[]:[2,3,0,1,2].map((model,i)=>entrant(i+1,spec(model,{...factory(model),color:i+1}),this.circuit))
     this.cars=[this.player,...this.others]
     this.world=createWorld(this.circuit)
-    this.bodies=this.cars.map(car=>attachCar(this.world,car,this.circuit.track))
+    this.bodies=this.cars.map(car=>attachCar(this.world,car))
     this.elapsed=this.lapStart=this.impact=this.collisions=this.tick=0
     this.times=[]
     this.sectors=[]
@@ -43,15 +42,18 @@ export class Race {
     return {ahead,time:Math.abs(this.player.splits[index]-other.splits[index])}
   }
   resetCar() {
+    this.impact=0
     const car=this.player,body=this.bodies[0]
     const q=this.circuit.track(car.distance)
-    const open=[0,-3,3,-6,6].find(lane=>this.others.every(o=>Math.abs(o.lane-lane)>2.2 || Math.hypot(o.x-q.x,o.z-q.z)>7))
-    const lane=open??0,p=this.circuit.track(car.distance,lane)
-    Object.assign(car,{lane,x:p.x,z:p.z,yaw:Math.atan2(p.dz,p.dx),angle:0,speed:0,gear:1,steer:0,ax:0,ay:0,slip:0,wheels:wheels()})
-    body.setTranslation({x:p.x,y:p.z},true)
-    body.setRotation(car.yaw,true)
-    body.setLinvel({x:0,y:0},true)
-    body.setAngvel(0,true)
+    const nearby=this.others.filter(o=>!o.retired && Math.hypot(o.x-q.x,o.z-q.z)<7)
+    const clearance=lane=>Math.min(3,...nearby.map(o=>Math.abs(o.lane-lane)))
+    const lane=[0,-3,3,-6,6].sort((a,b)=>clearance(b)-clearance(a))[0],p=this.circuit.track(car.distance,lane)
+    const state=vehicleState(car.spec,p.x,p.z,Math.atan2(p.dz,p.dx),p)
+    Object.assign(car,state,{lane,distance:car.distance})
+    body.setTranslation(car,true)
+    body.setRotation(rotation(car.yaw,car.pitch),true)
+    body.setLinvel({x:0,y:0,z:0},true)
+    body.setAngvel({x:0,y:0,z:0},true)
   }
   update(input) {
     if(this.finished)return
@@ -62,18 +64,17 @@ export class Race {
     for(const ai of this.others)if(!ai.retired)this.driveAI(ai)
     this.world.step()
     this.elapsed=++this.tick*dt
-    const v=body.linvel()
-    const hit=Math.hypot(v.x-before.x,v.y-before.y)
+    const hit=impact(body,p,before)
     if(hit>1.6) {
       if(this.impact===0)this.collisions++
       this.impact=clamp(hit/10,.3,1)
     }
     for(const car of this.cars) {
       if(car.retired)continue
-      const b=this.bodies[car.id],pos=b.translation(),vel=b.linvel()
-      const {distance,lane,heading}=this.circuit.project(pos.x,pos.y,car.distance)
-      const speed=Math.hypot(vel.x,vel.y)
-      Object.assign(car,{distance,lane,x:pos.x,z:pos.y,yaw:b.rotation(),speed,angle:wrap(b.rotation()-heading)})
+      const b=this.bodies[car.id]
+      syncCar(b,car)
+      const {distance,lane,heading}=this.circuit.project(car.x,car.z,car.distance)
+      Object.assign(car,{distance,lane,angle:wrap(car.yaw-heading)})
       if(distance>=car.splits.length*20)car.splits.push(this.elapsed)
       if(distance>=this.circuit.length*this.laps && !car.finish)car.finish=this.elapsed
       if(car.id && distance>=this.circuit.length*this.laps+150) {
@@ -95,31 +96,41 @@ export class Race {
     const {circuit}=this,b=this.bodies[ai.id],v=b.linvel()
     const pace=[.65,.81,.96][this.difficulty]-.018*(ai.id-1)
     let target=circuit.targetSpeed(ai.distance,13*this.grip)*pace
-    let lane=circuit.line(ai.distance+15)*.74+Math.sin(ai.distance*.018+ai.id)*.45
-    for(const other of this.cars) {
-      if(other===ai || other.retired)continue
-      const diff=other.distance-ai.distance
-      const gap=diff-Math.round(diff/circuit.length)*circuit.length
-      const side=ai.lane-other.lane
-      if(gap> -5 && gap<30 && Math.abs(side)<3.3) {
-        const dir=Math.abs(other.lane)>4?-Math.sign(other.lane):Math.sign(side||ai.lane||1)
-        lane=other.lane+dir*3.55
-        if(gap>0 && gap<12 && Math.abs(side)<2.45)target=Math.min(target,other.speed*.93)
-      } else if(gap> -21 && gap< -6 && other.speed>ai.speed && Math.abs(side)>1.4) {
-        lane=ai.lane-clamp(side,-1.3,1.3)
-      }
+    const horizon=clamp(ai.speed*.68,12,43)
+    const apex=circuit.line(ai.distance+horizon)*.81
+    const gaps=this.cars.filter(o=>o!==ai&&!o.retired).map(other=>{
+      const d=other.distance-ai.distance
+      const gap=d-Math.round(d/circuit.length)*circuit.length
+      return {other,gap,closing:ai.speed-other.speed}
+    }).filter(o=>Math.abs(o.gap)<48)
+    const threat=gaps.find(o=>o.gap< -6&&o.gap> -21&&o.closing< -1.5)
+    const leader=gaps.filter(o=>o.gap>0&&o.gap<horizon+6&&Math.abs(o.other.lane-ai.lane)<3.2)
+      .sort((a,b)=>a.gap-b.gap)[0]
+    if(ai.pass && !gaps.some(o=>o.other===ai.pass && o.gap> -7 && o.gap<40))ai.pass=null
+    if(leader && !ai.pass && (leader.closing>.45 || leader.gap<12)){
+      const lanes=[-1,1].map(dir=>leader.other.lane+3.55*dir).filter(x=>Math.abs(x)<6.1)
+      const score=x=>Math.abs(x-apex)+gaps.reduce((cost,o)=>cost+(Math.abs(o.gap-o.closing*.7)<13 && Math.abs(x-o.other.lane)<2.8?14:0),0)
+      const choice=lanes.sort((a,b)=>score(a)-score(b))[0]
+      if(score(choice)<14){ai.pass=leader.other;ai.passLane=choice}
+    }
+    let lane=apex
+    if(ai.pass)lane=ai.passLane
+    else if(threat && !leader)lane+=clamp(threat.other.lane-ai.path,-1.25,1.25)
+    for(const {other,gap,closing} of gaps){
+      if(Math.abs(gap)<5.5 && Math.abs(other.lane-ai.lane)<3.35)lane=other.lane+Math.sign(ai.lane-other.lane||ai.id-other.id)*3.45
+      if(gap>0 && gap<8+Math.max(0,closing)*.85 && Math.abs(ai.lane-other.lane)<2.35)
+        target=Math.min(target,Math.max(0,other.speed+(gap-7)*.9))
     }
     ai.path+=clamp(lane-ai.path,-4.3,4.3)*dt
     ai.path=clamp(ai.path,-5.9,5.9)
     const q=circuit.track(ai.distance),ahead=circuit.track(ai.distance+Math.max(6,ai.speed*.23),ai.path)
     const heading=Math.atan2(q.dz,q.dx)
     const error=clamp((ai.path-ai.lane)*1.65,-7,7)
-    const along=v.x*q.dx+v.y*q.dz,side=v.y*q.dx-v.x*q.dz
+    const along=v.x*q.dx+v.z*q.dz,side=v.z*q.dx-v.x*q.dz
     const fx=clamp((target-along)*5,-15*this.grip,(10.4-ai.speed*.093)*pace)
     const fy=clamp((error-side)*6+q.bend*along*along,-21,21)
-    b.applyImpulse({x:(q.dx*fx-q.dz*fy)*dt*ai.spec.kg,y:(q.dz*fx+q.dx*fy)*dt*ai.spec.kg},true)
     const desired=heading+clamp(wrap(Math.atan2(ahead.z-ai.z,ahead.x-ai.x)-heading),-.25,.25)
-    b.setAngvel(clamp(wrap(desired-ai.yaw)*9,-3,3))
+    driveOpponent(b,ai,this,q.dx*fx-q.dz*fy,q.dz*fx+q.dx*fy,clamp(wrap(desired-ai.yaw)*9,-3,3))
     ai.brake=fx< -2
     ai.steer=Math.atan(q.bend*2.75)
     ai.heat=clamp(ai.heat+dt*(ai.brake?1.28:-.26),0,1)
@@ -129,8 +140,8 @@ export class Race {
 }
 
 // 15 Hz pose samples, interpolated independently of the physics step during playback.
-const fields=['x','z','distance','lane','yaw','angle','speed','steer','rpm','gear','heat','brake','slip','retired']
-const stride=fields.length+8
+const fields=['x','y','z','pitch','roll','damage','hitX','hitZ','grounded','distance','lane','yaw','angle','speed','steer','rpm','gear','heat','brake','slip','retired']
+const stride=fields.length+12
 class Replay {
   constructor(race) {
     this.frames=[]
@@ -142,11 +153,12 @@ class Replay {
     this.record(race)
   }
   record(race) {
-    const frame=new Float32Array(stride*race.cars.length)
+    const frame=new Float32Array(stride*race.cars.length+1)
+    frame[frame.length-1]=race.impact
     for(const car of race.cars) {
       let n=car.id*stride
       for(const key of fields)frame[n++]=car[key]||0
-      for(const w of car.wheels){frame[n++]=w.compression;frame[n++]=w.spin}
+      for(const w of car.wheels){frame[n++]=w.compression;frame[n++]=w.spin;frame[n++]=w.slip}
     }
     this.frames.push(frame)
     this.duration=race.elapsed
@@ -156,10 +168,14 @@ class Replay {
     const t=this.elapsed*15,i=Math.min(Math.floor(t),this.frames.length-2)
     const a=this.frames[i],b=this.frames[i+1],f=(t-i)/Math.min(1,this.duration*15-i)
     const mix=(j,angle=false)=>a[j]+(angle?wrap(b[j]-a[j]):b[j]-a[j])*f
+    this.impact=mix(a.length-1)
     for(const car of this.cars) {
       let n=car.id*stride
-      for(const key of fields)car[key]=mix(n++,key==='yaw'||key==='angle')
-      for(const w of car.wheels){w.compression=mix(n++);w.spin=mix(n++)}
+      for(const key of fields){
+        car[key]=['brake','gear','retired','damage','hitX','hitZ','grounded'].includes(key)?(f<.5?a:b)[n]:mix(n,['yaw','angle','pitch','roll'].includes(key))
+        n++
+      }
+      for(const w of car.wheels){w.compression=mix(n++);w.spin=mix(n++);w.slip=mix(n++)}
     }
   }
 }

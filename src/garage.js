@@ -1,3 +1,4 @@
+import { Race } from './race.js'
 import { cars, spec, paints, parts, price, purchase, events } from './career.js'
 
 const $=id=>document.getElementById(id)
@@ -5,14 +6,28 @@ export const money=value=>`${value.toLocaleString('en-US')} CR`
 const finishes=['竞速银','锻造金','曜石黑']
 const wings=['无尾翼','碳纤尾翼','同色尾翼']
 const liveries=['纯色','极地白双线','黑金双线']
+// Use the long, level start straight for comparable dry launches with the default aids.
+const launches=new Map()
+function benchmark(car) {
+  const key=[car.id,car.build.wing,...car.build.levels].join('-')
+  if(!launches.has(key)) {
+    const race=new Race({solo:true,course:4,vehicle:car})
+    const input={gas:true,turn:0}
+    while(race.player.speed<100/3.6)race.update(input)
+    launches.set(key,race.elapsed.toFixed(1))
+    race.dispose()
+  }
+  car.zero=launches.get(key)
+}
 export function openGarage(view,profile,save,exit) {
   const catalog=$('catalog'),stage=$('showroom')
   let id=profile.selected,angle=-2.36,drag=null,tab=0
   function draw() {
     const build=profile.garage[id],own=!!build,car=spec(id,build),current=spec(profile.selected,profile.garage[profile.selected])
+    benchmark(car);benchmark(current)
     const locked=profile.level<car.level
     const buy=own?(profile.selected===id?'当前座驾':'选为座驾'):locked?`完成${events[car.level-1].name}解锁`:`购买 · ${money(car.cost)}`
-    const stats=[['hp','马力','hp'],['kg','整备质量','kg'],['top','极速','km/h'],['zero','0–100','s']]
+    const stats=[['hp','马力','hp'],['kg','整备质量','kg'],['top','齿比限速','km/h'],['zero','0–100 km/h','s']]
     function select(key,label,list) {
       return `<label>${label}<select name="${key}">${list.map((v,i)=>`<option ${i===build[key]?'selected':''}>${v}</option>`).join('')}</select></label>`
     }

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { populate } from './landscape.js'
 
-function texture(w,h,draw) {
+export function texture(w,h,draw) {
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
@@ -13,33 +13,25 @@ function texture(w,h,draw) {
   return tex
 }
 
-export function createScenery(scene,circuit,weather,normal) {
-  const {samples,track,length,id}=circuit
-  const wet=weather===3,night=weather===2
-  let seed = 213
-  function random() {
-    seed = seed * 16807 % 2147483647
-    return seed / 2147483647
-  }
-  if(id===0){
-  const waves = texture(512,512,(ctx,w,h)=>{
-    ctx.fillStyle='#1192b6'
-    ctx.fillRect(0,0,w,h)
-    for(let i=0;i<24000;i++) {
-      ctx.fillStyle = random()>.6 ? '#b7ffff40' : '#07569b36'
-      ctx.fillRect(random()*w,random()*h,2+random()*8,.25+random()*1.5)
+// Branch clusters are crossed in 3D and instanced with varied tints in town and along the courses.
+export function foliageMaterial(random) {
+  const map=texture(512,512,ctx=>{
+    for(let i=0;i<44;i++){
+      const angle=i*2.4,r=199*Math.sqrt(random()),x=256+r*Math.cos(angle),y=256+r*Math.sin(angle)
+      ctx.strokeStyle='#5e5142';ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(256,300)
+      ctx.quadraticCurveTo(256+.68*(x-256),286+.3*(y-300),x,y);ctx.stroke()
+      for(let j=0;j<64;j++){
+        const a=random()*Math.PI*2,d=Math.sqrt(random())*57
+        const shade=Math.round(87+105*random()+(256-y)*.23)
+        ctx.fillStyle='rgb('+shade+','+shade+','+Math.round(shade*.86)+')'
+        ctx.beginPath();ctx.ellipse(x+d*Math.cos(a),y+d*Math.sin(a),4+random()*7,2+random()*3,a*.64,0,Math.PI*2);ctx.fill()
+      }
     }
   })
-  waves.repeat.set(42,110)
-  const water = new T.Mesh(new T.PlaneGeometry(2200,2200),new T.MeshBasicMaterial({map:waves,transparent:true,fog:false}))
-  // Blend the water into the horizon of the sky panorama.
-  water.material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
-      'diffuseColor.a *= smoothstep(.045, .12, gl_FragCoord.w * cameraPosition.y);\n#include <opaque_fragment>')
-  }
-  water.rotation.x = -Math.PI/2
-  scene.add(water)
-  }
+  return new T.MeshLambertMaterial({map,side:T.DoubleSide,alphaTest:.46})
+}
+
+export function pavement(normal,wet,random) {
   const asphalt = texture(1024,1024,(ctx,w,h) => {
     const image = ctx.createImageData(w,h)
     for (let x=0;x<w;x++) {
@@ -67,6 +59,51 @@ export function createScenery(scene,circuit,weather,normal) {
       ctx.fillRect(random()*w,random()*h,random()*4,random()*150)
     }
   })
+
+  const surface=new T.MeshStandardMaterial({map:asphalt,normalMap:normal,normalScale:new T.Vector2(wet?.085:.23,wet?.085:.23),roughness:wet?.65:.84,metalness:wet?.42:.05,side:T.DoubleSide})
+  if(wet) {
+    const puddles=texture(512,512,(ctx,w,h)=>{
+      ctx.fillStyle='#aaa';ctx.fillRect(0,0,w,h)
+      for(let i=0;i<44;i++){
+        const x=random()*w,y=random()*h,r=6+random()*33
+        ctx.save();ctx.translate(x,y);ctx.scale(.75,1.47)
+        const g=ctx.createRadialGradient(0,0,r*.63,0,0,r)
+        g.addColorStop(0,'#181818');g.addColorStop(1,'#18181800');ctx.fillStyle=g;ctx.fillRect(-r,-r,r*2,r*2);ctx.restore()
+      }
+    })
+    puddles.colorSpace=T.NoColorSpace
+    surface.roughnessMap=puddles
+  }
+  return surface
+}
+export function createScenery(scene,circuit,weather,normal) {
+  const {samples,track,length,id}=circuit
+  const wet=weather===3,night=weather===2
+  let seed = 213
+  function random() {
+    seed = seed * 16807 % 2147483647
+    return seed / 2147483647
+  }
+  if(id===0){
+  const waves = texture(512,512,(ctx,w,h)=>{
+    ctx.fillStyle='#1192b6'
+    ctx.fillRect(0,0,w,h)
+    for(let i=0;i<24000;i++) {
+      ctx.fillStyle = random()>.6 ? '#b7ffff40' : '#07569b36'
+      ctx.fillRect(random()*w,random()*h,2+random()*8,.25+random()*1.5)
+    }
+  })
+  waves.repeat.set(42,110)
+  const water = new T.Mesh(new T.PlaneGeometry(2200,2200),new T.MeshBasicMaterial({map:waves,transparent:true,fog:false}))
+  // Blend the water into the horizon of the sky panorama.
+  water.material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>',
+      'diffuseColor.a *= smoothstep(.045, .12, gl_FragCoord.w * cameraPosition.y);\n#include <opaque_fragment>')
+  }
+  water.rotation.x = -Math.PI/2
+  scene.add(water)
+  }
+  const roadMaterial=pavement(normal,wet,random)
   const curb = texture(32,128,(ctx,w,h) => {
     ctx.fillStyle='#f9f6eb'; ctx.fillRect(0,0,w,h)
     ctx.fillStyle='#dc1422'; ctx.fillRect(0,0,w,h/2)
@@ -93,13 +130,12 @@ export function createScenery(scene,circuit,weather,normal) {
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
     geo.setIndex(indices)
     geo.computeVertexNormals()
-    const mat = map===asphalt ? new T.MeshStandardMaterial({color,map,normalMap:normal,normalScale:new T.Vector2(.23,.23),
-      roughness:wet?.23:.84,metalness:wet?.41:.05,side:T.DoubleSide}) : new T.MeshLambertMaterial({color,map,side:T.DoubleSide})
+    const mat = map===roadMaterial ? roadMaterial : new T.MeshLambertMaterial({color,map,side:T.DoubleSide})
     const mesh=new T.Mesh(geo,mat) 
     mesh.receiveShadow = true
     scene.add(mesh)
   }
-  strip(-10.6,10.6,0,0,0xffffff,asphalt,Math.round(length/21.2))
+  strip(-10.6,10.6,0,0,0xffffff,roadMaterial,Math.round(length/21.2))
   if(id!==1)strip(-38,-10.55,1.6,-.035,id===4?0xe6bc87:0x939449)
   strip(-10.6,-10.6,-100,0,0x978575)
   if(id===0 || id===1)strip(10.5,14,0,-54,0x94887a)
@@ -116,12 +152,16 @@ export function createScenery(scene,circuit,weather,normal) {
   }
 
   // Batch repeated roadside objects by geometry, using per-instance transforms and colours.
-  const cube = new T.BoxGeometry(), rock = new T.DodecahedronGeometry(1,0)
+  const cube = new T.BoxGeometry(), rock = new T.DodecahedronGeometry(1,1)
   const pine = new T.IcosahedronGeometry(1,1), roof = new T.ConeGeometry(1,1,4)
+  const canopy=new T.PlaneGeometry(1,1)
   const glow=cube.clone(), grass=new T.BufferGeometry(), blades=[]
   for(let i=0;i<13;i++) {
     const x=random()-.5,z=random()-.5
-    blades.push(x-.032,0,z,x+.032,0,z,x+random()*.28,.26+random()*.63,z+.12)
+    const h=.26+random()*.63,lean=random()*.28
+    blades.push(x-.027,0,z,x+.027,0,z,x+.012+lean*.31,h*.67,z+.05,
+      x-.027,0,z,x+.012+lean*.31,h*.67,z+.05,x-.012+lean*.31,h*.67,z+.05,
+      x-.012+lean*.31,h*.67,z+.05,x+.012+lean*.31,h*.67,z+.05,x+lean,h,z+.12)
   }
   grass.setAttribute('position',new T.Float32BufferAttribute(blades,3));grass.computeVertexNormals()
   for(const shape of [rock,pine]) {
@@ -139,6 +179,9 @@ export function createScenery(scene,circuit,weather,normal) {
     obj.rotation.set(0,Math.atan2(-p.dx,-p.dz)+turn,0)
     obj.scale.set(w,h,l)
     obj.updateMatrix()
+    if(geo===pine && w<4){
+      for(let k=0;k<3;k++)item(canopy,color,d,lane,height,w*2.7,h*2.65,1,turn+k*Math.PI/3)
+    }
     const key=geo.id+':'+Math.floor(d/100)
     if(!batches.has(key))batches.set(key,{geo,items:[]})
     batches.get(key).items.push([obj.matrix.clone(),new T.Color(color).multiplyScalar(geo===glow && night?2:1)])
@@ -163,6 +206,20 @@ export function createScenery(scene,circuit,weather,normal) {
     mesh.rotation.y=Math.atan2(-p.dx,-p.dz)+turn
     scene.add(mesh)
     return mesh
+  }
+  if (id===1) {
+    for(const [d,zh,en] of [[105,'国  贸','GUOMAO'],[472,'东三环','EAST 3RD RING RD'],[1220,'朝阳门','CHAOYANGMEN'],[1990,'建国门','JIANGUOMEN']]) {
+      const guide=texture(1024,256,(ctx,w,h)=>{
+        ctx.fillStyle='#08539f';ctx.fillRect(0,0,w,h)
+        ctx.lineWidth=9;ctx.strokeStyle='white';ctx.strokeRect(9,9,w-18,h-18)
+        ctx.fillStyle='white';ctx.textAlign='center';ctx.font='bold 108px Microsoft YaHei, sans-serif';ctx.fillText(zh,512,136)
+        ctx.font='bold 50px Arial';ctx.fillText(en,512,206)
+        for(const x of [120,905]){ctx.beginPath();ctx.moveTo(x-45,111);ctx.lineTo(x,58);ctx.lineTo(x+45,111);ctx.moveTo(x,58);ctx.lineTo(x,201);ctx.stroke()}
+      })
+      for(const s of [-1,1])box(0x808b95,d,10.4*s,3.8,.19,7.6,.19)
+      box(0x808b95,d,0,7.51,21,.25,.25)
+      board(d-.16,0,7.44,11,2.75,guide)
+    }
   }
   const line = board(0,0,.035,15,1,check)
   line.rotation.order='YXZ'
@@ -190,8 +247,9 @@ export function createScenery(scene,circuit,weather,normal) {
     }
   }
   const matte=new T.MeshLambertMaterial({flatShading:true,side:T.DoubleSide}),lit=new T.MeshBasicMaterial()
+  const foliage=foliageMaterial(random)
   for(const {geo,items} of batches.values()) {
-    const mesh=new T.InstancedMesh(geo,geo===glow?lit:matte,items.length)
+    const mesh=new T.InstancedMesh(geo,geo===glow?lit:geo===canopy?foliage:matte,items.length)
     items.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color)})
     mesh.castShadow=geo!==glow && geo!==grass; mesh.receiveShadow=true
     scene.add(mesh)
