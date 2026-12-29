@@ -2,8 +2,19 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { attachCar, vehicleState, drive, dt, rotation, syncCar, impact } from './physics.js'
 import { clamp, wrap } from './track.js'
 import { groundRects, surfaces, structures, entryGap, ring, ringIndex, ringRoute, entrances as ramps,
-  inGarage, inTunnel, garageMouth, workshop, meet, speedTrap, speedGates, sectionLength } from './roads.js'
-import { spec, factory } from './career.js'
+  inGarage, inTunnel, garageMouth, workshop, meet, speedTrap, speedGates, sectionLength, lapGates, lapStart } from './roads.js'
+import { spec, factory, time } from './career.js'
+import { poseKeys, timedPose } from './ghost.js'
+
+const along=(x,z,q)=>(x-q.x)*q.dx+(z-q.z)*q.dz
+function recordPoint(lap,p,x,z,elapsed) {
+  const offset=lap.count*poseKeys.length
+  lap.times[lap.count]=elapsed
+  lap.frames[offset]=x
+  lap.frames[offset+1]=p.y
+  lap.frames[offset+2]=z
+  for(let i=3;i<poseKeys.length;i++)lap.frames[offset+i]=p[poseKeys[i]]
+}
 
 export const edge = 640
 export const streets = Array.from({ length: 9 }, (_, i) => i * 160 - edge)
@@ -130,6 +141,10 @@ export const jobs = [
     name:'南城约战',brief:'在车聚广场南侧向东出发，抢在阿岚前冲过终点。',
     points:[point(-80,325),point(460,325)],duel:true,limit:160,prize:4600,
   },
+  {
+    name:'内环计时赛',brief:'从高架北口向东过线，顺时针跑圈，挑战本车最佳幽灵车。',
+    points:[...lapGates,lapGates[0]],lap:true,prize:3200,
+  },
 ]
 export const blocks = []
 for (let i = -1; i < 7; i++)
@@ -181,9 +196,9 @@ export function route(a, b) {
   if(points.length && distance(points.at(-1),b)<1)points.pop()
   return [...points, b]
 }
-export function navigation(p, target) {
+export function navigation(p, target, lapIndex) {
   const onRamp=Math.abs(Math.abs(p.z)-400)<9 && Math.abs(p.x)>16 && Math.abs(p.x)<50
-  const from=(p.y>1.6 && Math.abs(Math.max(Math.abs(p.x),Math.abs(p.z))-400)<36)||onRamp?ringIndex(p):-1
+  const from=lapIndex??((p.y>1.6 && Math.abs(Math.max(Math.abs(p.x),Math.abs(p.z))-400)<36)||onRamp?ringIndex(p):-1)
   const to=target.y>0?ringIndex(target):-1
   const path=[]
   if(from>=0 && to>=0)path.push(...ringRoute(from,to))
@@ -256,7 +271,7 @@ function steer(car, target, pace) {
   )
 }
 export class City {
-  constructor({ vehicle, weather, aids, sectionBest=0 }) {
+  constructor({ vehicle, weather, aids, sectionBest=0, ringBests }) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     this.world.timestep = dt
     this.aids = aids
@@ -278,6 +293,10 @@ export class City {
     this.reward = null
     this.sectionBest=sectionBest
     this.section=null
+    this.ringBests={...ringBests}
+    for(const [key,best] of Object.entries(this.ringBests)){
+      if(Array.isArray(best))this.ringBests[key]={splits:best}
+    }
     this.look = 0
     const box = (x, z, w, d, h = 5) =>
       this.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(x, h / 2, z))
@@ -421,6 +440,16 @@ export class City {
   get objective() {
     return this.job ? this.job.points[this.step] : this.waypoint
   }
+  get ringKey() {
+    return `${this.active.spec.id}-${this.aids.cycle?'cycle':this.weather}`
+  }
+  get ringBest() {
+    return this.active && this.ringBests[this.ringKey]?.splits
+  }
+  get ghostPose() {
+    const lap=this.lap
+    return lap?.pose ? timedPose(lap.pose,lap.best,this.elapsed-lap.start) : null
+  }
   notify(text, seconds = 3) {
     this.notice = text
     this.noticeUntil = this.elapsed + seconds
@@ -453,7 +482,8 @@ export class City {
       moveBody(this.walker, spot.x, spot.z, this.heading,p.y+.39)
       this.active = null
       this.section=null
-      this.notify('方向键移动 · Shift 奔跑 · 靠近停放的车按 F')
+      if(this.lap)this.cancelLap('下车')
+      else this.notify('方向键移动 · Shift 奔跑 · 靠近停放的车按 F')
     } else {
       const car = this.nearest
       if (distance(car, p) > 3.45 || Math.abs(car.y-p.y)>2) {
@@ -491,6 +521,7 @@ export class City {
   resetCar() {
     this.transition = null
     this.section=null
+    if(this.lap)this.cancelLap('车辆复位')
     this.impact = 0
     const p = this.player,
       x = nearestStreet(p.x),
@@ -508,13 +539,14 @@ export class City {
     this.waypoint = null
     this.airtime = 0
     this.score = 0
-    this.deadline = this.elapsed + this.job.limit
+    if(!this.job.lap)this.deadline = this.elapsed + this.job.limit
     if (this.job.escape) this.alert(2)
     this.notify(this.job.lines?.[0] ?? this.job.brief, 5)
   }
   endJob() {
     if(this.rival)this.world.removeRigidBody(this.rival.body)
     this.rival=null
+    this.lap=this.lastLap=null
     this.job=null
   }
   alert(level) {
@@ -571,6 +603,7 @@ export class City {
       }
       return
     }
+    if(job.lap)return
     if (this.elapsed > this.deadline) {
       this.endJob()
       this.notify('任务超时，可在地图重新接取')
@@ -617,6 +650,58 @@ export class City {
     } else if (job.lines) this.notify(job.lines[this.step], 5)
     else if(!job.duel)
       this.notify(this.onFootGoal ? '下车步行到标记点取信' : this.active ? '已通过检查点' : '已取信，回到车上')
+  }
+  cancelLap(reason) {
+    this.lap=null
+    this.step=0
+    this.notify(`${reason} · 本圈无效，向东重新过起跑线`)
+  }
+  timeLap(prevX,prevZ) {
+    const p=this.active,lap=this.lap
+    const next=lap?(lap.index+1)%ring.length:lapStart,q=ring[next]
+    const after=along(p.x,p.z,q)
+    if(lap){
+      // Advance only on crossing the next road sample, including the wrap at the line.
+      const last=ring[lap.index],near=distance(p,q)<distance(p,last)?q:last
+      if(distance(p,near)>8.5 || Math.abs(p.y-near.y)>2.5)return this.cancelLap('偏离内环')
+      if(after<0 && lap.best?.times){
+        const {times}=lap.best,i=lap.count
+        const from=Math.max(0,along(p.x,p.z,last))
+        const f=from/(from-after)
+        lap.delta=this.elapsed-lap.start-(times[i]+f*(times[i+1]-times[i]))
+      }
+    }
+    const before=along(prevX,prevZ,q)
+    if(before>=0 || after<0)return
+    const gate=q===this.objective
+    if(gate && (distance(p,q)>8.1 || Math.abs(p.y-q.y)>2)){
+      if(lap)this.cancelLap('错过计时点')
+      return
+    }
+    const fraction=after/(after-before),crossed=this.elapsed-dt*fraction
+    const x=p.x+(prevX-p.x)*fraction,z=p.z+(prevZ-p.z)*fraction
+    if(lap){
+      const elapsed=crossed-lap.start
+      lap.index=next
+      lap.count++
+      recordPoint(lap,p,x,z,elapsed)
+      if(lap.best?.times)lap.delta=elapsed-lap.best.times[lap.count]
+      if(!gate)return
+      lap.splits.push(elapsed)
+      if(lap.best && !lap.best.times)lap.delta=elapsed-lap.best.splits[this.step-1]
+      if(++this.step<this.job.points.length)return
+      const record=!lap.best || elapsed<lap.best.splits.at(-1)
+      if(record)this.ringBests[this.ringKey]={splits:lap.splits,times:lap.times,frames:lap.frames}
+      this.lastLap={key:this.ringKey,splits:lap.splits}
+      this.reward=this.job
+      this.notify(`${record?'内环新纪录':'完成一圈'} · ${time(elapsed)}　+${this.job.prize} CR`,6)
+    }else this.notify('计时开始 · 顺时针沿高架行驶')
+    this.step=1
+    const best=this.ringBests[this.ringKey]
+    this.lap={index:lapStart,count:0,start:crossed,splits:[],best,
+      times:new Float64Array(ring.length+1),frames:new Float32Array((ring.length+1)*poseKeys.length),
+      pose:best?.frames?vehicleState(p.spec,0,0,0):null}
+    recordPoint(this.lap,p,x,z,0)
   }
   timeSection(prevZ) {
     const p=this.active
@@ -761,9 +846,10 @@ export class City {
     const before = p.body.linvel()
     this.world.step()
     if (this.active) {
-      const prevZ=p.z
+      const prevX=p.x,prevZ=p.z
       syncCar(p.body, p)
       this.timeSection(prevZ)
+      if(this.job?.lap)this.timeLap(prevX,prevZ)
     }
     for (const car of this.traffic) syncCar(car.body, car)
     for (const car of this.patrol) syncCar(car.body, car)

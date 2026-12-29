@@ -148,9 +148,36 @@ export async function createView(canvas) {
   async function prepareCity(){assets.driver??=await assets.loadDriver()}
   function resize(){post.resize(high);csm?.updateFrustums()}
   window.addEventListener('resize',resize,{capture:true})
+  function clearGhost() {
+    if(ghost){ghost.tint.dispose();ghost.dispose();ghost=null}
+  }
+  function updateGhost(p,pose) {
+    if(!pose)return clearGhost()
+    if(ghost && ghost.spec!==p.spec)clearGhost()
+    const gap=Math.hypot(p.x-pose.x,p.z-pose.z)
+    if(gap<=1.8 || gap>=180){
+      if(ghost)ghost.root.visible=false
+      return
+    }
+    if(!ghost){
+      ghost=createCar(assets,p.spec)
+      ghost.spec=p.spec
+      ghost.tint=new T.MeshBasicMaterial({color:0x65efff,transparent:true,depthWrite:false})
+      ghost.root.traverse(o=>{
+        if(!o.isMesh)return
+        if(o.material.map===assets.shadow)o.material.visible=false
+        else o.material=ghost.tint
+        o.castShadow=false
+      })
+      scene.add(ghost.root)
+    }
+    ghost.root.visible=true
+    ghost.tint.opacity=.19*T.MathUtils.smoothstep(gap,1.8,6)
+    ghost.pose(pose)
+  }
   function reset() {
     city?.dispose();city=null
-    if(ghost){ghost.tint.dispose();ghost.dispose();ghost=null}
+    clearGhost()
     camera.removeFromParent()
     cab.dash.visible=false
     cars.forEach(model=>model.dispose());cars=[]
@@ -207,18 +234,6 @@ export async function createView(canvas) {
       line=racingLine(circuit);scene.add(line.mesh)
       cars=race.cars.map(car=>createCar(assets,car.spec))
       scene.add(...cars.map(c=>c.root))
-      if(race.trial){
-        ghost=createCar(assets,race.player.spec)
-        const tint=new T.MeshBasicMaterial({color:0x65efff,transparent:true,opacity:.19,depthWrite:false})
-        ghost.root.traverse(o=>{
-          if(!o.isMesh)return
-          if(o.material.map===assets.shadow)o.geometry.setDrawRange(0,0)
-          o.material=tint;o.castShadow=false
-        })
-        ghost.root.visible=false
-        scene.add(ghost.root)
-        ghost.tint=tint
-      }
     } else {
       city=cityScene(scene,race,assets)
     }
@@ -249,12 +264,7 @@ export async function createView(canvas) {
     const dx=Math.cos(p.yaw),dz=Math.sin(p.yaw),walking=city&&!race.active
     if(!walking){q.y=p.y-.51;q.slope=p.pitch}
     const model=city?city.update(shadowMaterial):cars[0]
-    if(ghost){
-      const pose=!replaying&&settings.ghost&&race.trial.at(race.elapsed-race.lapStart)
-      const gap=pose?Math.hypot(p.x-pose.x,p.z-pose.z):0
-      ghost.root.visible=gap>1.8&&gap<180
-      if(ghost.root.visible){ghost.tint.opacity=.19*T.MathUtils.smoothstep(gap,1.8,6);ghost.pose(pose)}
-    }
+    updateGhost(p,!replaying&&settings.ghost&&race.ghostPose)
     if(!city)for(const car of race.cars) {
       const model=cars[car.id],dist=Math.hypot(p.x-car.x,p.z-car.z)
       model.root.visible=!car.retired && dist<215

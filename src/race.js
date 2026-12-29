@@ -1,5 +1,6 @@
 import { circuits, clamp, wrap, inTrackTunnel } from './track.js'
 import { spec, factory } from './career.js'
+import { poseKeys, interpolatePose } from './ghost.js'
 import { createWorld, attachCar, drive, wheels, dt, vehicleState, rotation, syncCar, impact, driveOpponent } from './physics.js'
 
 function entrant(id,vehicle,circuit,solo) {
@@ -33,6 +34,7 @@ export class Race {
   }
   get place(){return this.standings.indexOf(this.player)+1}
   get finished(){return this.times.length===this.laps}
+  get ghostPose(){return this.trial?.at(this.elapsed-this.lapStart)}
   get covered(){return inTrackTunnel(this.circuit.id,this.player.distance%this.circuit.length)}
   get gap() {
     const order=this.standings
@@ -144,7 +146,6 @@ export class Race {
 }
 
 // Lap-relative poses keep the ghost independent of the full race replay and collision world.
-const poseKeys=['x','y','z','yaw','pitch','roll','steer']
 class TimeTrial {
   constructor(race,best) {
     this.best=best
@@ -178,12 +179,8 @@ class TimeTrial {
   at(time) {
     const best=this.best
     if(!best || time>=best.time)return null
-    const n=poseKeys.length,t=time*15,i=Math.floor(t),f=(t-i)/Math.min(1,best.time*15-i)
-    for(let j=0;j<n;j++){
-      const index=i*n+j,a=best.frames[index],diff=best.frames[index+n]-a
-      this.pose[poseKeys[j]]=a+f*(j>=3?wrap(diff):diff)
-    }
-    return this.pose
+    const t=time*15,i=Math.floor(t),f=(t-i)/Math.min(1,best.time*15-i)
+    return interpolatePose(this.pose,best.frames,i,f)
   }
 }
 

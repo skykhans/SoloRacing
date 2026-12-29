@@ -1,5 +1,6 @@
 // The same road sections feed the suspension raycasts, the renderer and the map.
 export const ring = []
+export const bendStarts=[]
 for (let side = 0; side < 4; side++) {
   const c = [1, 0, -1, 0][side], s = [0, 1, 0, -1][side]
   function add(x, z, angle) {
@@ -8,12 +9,15 @@ for (let side = 0; side < 4; side++) {
     ring.push({ x: x*c-z*s, z: z*c+x*s, y, dx: Math.cos(angle+side*Math.PI/2), dz: Math.sin(angle+side*Math.PI/2) })
   }
   for (let x=-320; x<320; x+=4) add(x,-400,0)
+  bendStarts.push(ring.length)
   for (let i=0; i<32; i++) {
     const a=i*Math.PI/64
     add(320+80*Math.sin(a),-320-80*Math.cos(a),a)
   }
 }
 export const entrances = [ring.findIndex(p=>p.z===-400&&p.x===0),ring.findIndex(p=>p.z===400&&p.x===0)]
+export const lapStart=ring.findIndex(p=>p.z===-400&&p.x===160)
+export const lapGates=Array.from({length:4},(_,i)=>ring[lapStart+i*ring.length/4])
 export const speedTrap=ring.find(p=>p.x===400&&p.z===0)
 export const speedGates=[-200,200].map(z=>ring.find(p=>p.x===speedTrap.x&&p.z===z))
 export const sectionLength=speedGates[1].z-speedGates[0].z

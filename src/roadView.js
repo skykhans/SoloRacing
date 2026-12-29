@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { groundRects, ring, structures, surfaces, meet, speedGates, sectionLength } from './roads.js'
+import { groundRects, ring, structures, surfaces, meet, speedGates, sectionLength, lapGates } from './roads.js'
 import { texture } from './scenery.js'
 
 export function buildRoads(scene,road,place,matte,bulb,cube) {
@@ -68,6 +68,20 @@ export function buildRoads(scene,road,place,matte,bulb,cube) {
     board(0,6,s*387,'←   内环高架   →','#08625b',s>0?Math.PI:0)
     place(0,7.3,s*387,25,.25,.4,0x90a9ad)
     for(const x of [-12,12])place(x,3.6,s*387,.22,7.2,.22,0x607987)
+  }
+  for(const [i,{x,y,z,dx,dz}] of lapGates.entries()){
+    const angle=Math.atan2(-dx,-dz)
+    if(!i){
+      board(x,y+6.1,z,'内环计时赛   /   START','#07625b',angle)
+      place(x,y+7.4,z,.3,.24,16.5,0x455364)
+      for(let j=0;j<30;j++)for(let k=0;k<2;k++)
+        place(x+k*.5-.25,y+.06,z+j*.5-7.25,.5,.025,.5,(j+k)%2?0xffffff:0x14202a)
+    }else place(x,y+.055,z,15,.02,.32,ice,bulb,cube,angle)
+    for(const s of [-1,1]){
+      const h=i?3.6:7.4
+      place(x-dz*s*8.1,y+h/2,z+dx*s*8.1,.28,h,.28,0x455364)
+      place(x-dz*s*7.9,y+2.3,z+dx*s*7.9,.18,2.2,.18,ice,bulb)
+    }
   }
   for(const {x,y,z} of speedGates){
     board(x,y+6.1,z,`区间测速    ${sectionLength} m`,'#8b3863')

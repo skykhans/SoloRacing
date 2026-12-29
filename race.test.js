@@ -5,7 +5,7 @@ import { circuits } from './src/track.js'
 import { initPhysics,dt,torque } from './src/physics.js'
 import { spec,factory,newProfile,events,purchase,complete } from './src/career.js'
 import { City,jobs,route,signal,ramp,blocks,navigation } from './src/city.js'
-import { ring,ringIndex,workshop,garageMouth,meet,speedGates } from './src/roads.js'
+import { ring,ringIndex,workshop,garageMouth,meet,speedGates,lapStart,lapGates } from './src/roads.js'
 import { Controller } from './src/gamepad.js'
 import { wiperPhase } from './src/effects.js'
 
@@ -240,16 +240,19 @@ test('route hint follows the yellow line, including exits and underground access
   assert.equal(navigation({x:248,y:-4.29,z:80},tunnel).path[1],garageMouth)
   assert.equal(navigation({x:160,y:.51,z:80},workshop).meters,92)
 })
+function followRing(c,i,speed){
+  const p=c.player,q=ring[(i+4)%ring.length],dx=q.x-p.x,dz=q.z-p.z
+  const angle=Math.atan2(dz*Math.cos(p.yaw)-dx*Math.sin(p.yaw),dx*Math.cos(p.yaw)+dz*Math.sin(p.yaw))
+  c.update({turn:Math.max(-1,Math.min(1,angle*3.4)),gas:p.speed<speed,brake:p.speed>speed+1})
+}
 test('north ramp connects to the high speed tunnel through the bank of buildings',t=>{
   const c=session(t,{},true),p=c.player
   p.body.setTranslation({x:1,y:.51,z:-400},true)
   c.accept(7)
   run(c,.1)
   while(!c.reward && c.elapsed<42){
-    const i=ringIndex(p),q=ring[(i+4)%ring.length],dx=q.x-p.x,dz=q.z-p.z
-    const angle=Math.atan2(dz*Math.cos(p.yaw)-dx*Math.sin(p.yaw),dx*Math.cos(p.yaw)+dz*Math.sin(p.yaw))
-    const speed=i>=227?34:21
-    c.update({turn:Math.max(-1,Math.min(1,angle*3.4)),gas:p.speed<speed,brake:p.speed>speed+1})
+    const i=ringIndex(p)
+    followRing(c,i,i>=227?34:21)
   }
   assert.equal(c.reward,jobs[7])
   assert.ok(c.covered && p.y>11 && p.speed*3.6>=110 && p.grounded===4)
@@ -394,4 +397,130 @@ test('section excludes the road below, wrong lane, U-turns and resets',t=>{
   enter(400,11.51);c.resetCar()
   assert.equal(c.section,null)
   assert.equal(c.sectionBest,96)
+})
+
+const lapJob=jobs.findIndex(j=>j.lap)
+test('a complete driven ring lap includes the speed section and starts another lap at the line',t=>{
+  const c=session(t,{},true),p=c.player
+  p.body.setTranslation({x:1,y:.51,z:-400},true)
+  c.accept(lapJob)
+  run(c,.1)
+  let start
+  while(!c.reward && c.elapsed<130){
+    const i=ringIndex(p),side=i%(ring.length/4)
+    followRing(c,i,side>8&&side<140?33:21)
+    if(c.lap)start??=c.lap.start
+  }
+  assert.equal(c.reward,jobs[lapJob])
+  assert.equal(c.step,1)
+  assert.equal(p.damage,0)
+  assert.ok(c.sectionBest>100 && start>4)
+  assert.equal(c.ringBest.length,4)
+  assert.equal(c.ringBest[3],c.lap.start-start)
+  assert.deepEqual(c.lap.splits,[])
+  const {times}=c.ringBests[c.ringKey]
+  assert.equal(times.length,ring.length+1)
+  assert.ok(times.every((v,i)=>i===0?v===0:v>times[i-1]))
+  assert.deepEqual(c.ringBest,lapGates.map((_,i)=>times[(i+1)*ring.length/4]))
+  assert.ok(Math.abs(c.ghostPose.x-p.x)<.1)
+  c.reward=null
+  run(c,.1,gas)
+  assert.equal(c.reward,null)
+  assert.ok(c.lap)
+})
+function passLapPoint(c,index,seconds){
+  const p=c.player,{x,z}=p,q=ring[(lapStart+index+ring.length)%ring.length]
+  Object.assign(p,{x:q.x,y:q.y+.51,z:q.z})
+  c.elapsed+=seconds
+  c.timeLap(x,z)
+}
+test('ring comparisons use the fastest whole lap for the current car and conditions',t=>{
+  const c=session(t,{},true)
+  c.accept(lapJob)
+  passLapPoint(c,-1,1);passLapPoint(c,0,.1)
+  for(let i=1;i<=ring.length;i++)passLapPoint(c,i,.14)
+  const first=c.ringBest
+  const record=c.ringBests[c.ringKey]
+  assert.equal(c.lastLap.splits,first)
+  for(let i=1;i<=ring.length;i++){
+    passLapPoint(c,i,i<=ring.length/4?.1:.17)
+    if(i===ring.length/4)assert.ok(c.lap.delta<0)
+  }
+  assert.ok(c.lastLap.splits[3]>first[3])
+  assert.equal(c.ringBest,first)
+  assert.equal(c.ringBests[c.ringKey],record)
+  const ringBests=structuredClone(c.ringBests)
+  c.endJob()
+  assert.ok(!c.lap && !c.lastLap && !c.objective)
+  assert.deepEqual(session(t,{ringBests},true).ringBest,first)
+  for(const options of [{vehicle:spec(1)},{weather:3},{aids:{cycle:1}}])
+    assert.equal(session(t,{ringBests,...options},true).ringBest,undefined)
+})
+test('ring ghost interpolates a saved line and compares progress between gates',t=>{
+  const a=session(t,{},true)
+  a.accept(lapJob)
+  passLapPoint(a,-1,1)
+  Object.assign(a.player,{yaw:Math.PI-.1,steer:.2})
+  passLapPoint(a,0,.1)
+  Object.assign(a.player,{yaw:-Math.PI+.1,steer:-.1})
+  for(let i=1;i<=ring.length;i++)passLapPoint(a,i,i===1?.2:.14)
+  const c=session(t,{ringBests:structuredClone(a.ringBests)},true),p=c.player
+  const cars=c.world.bodies.len()
+  c.accept(lapJob)
+  assert.equal(c.ghostPose,null)
+  passLapPoint(c,-1,1);passLapPoint(c,0,.1)
+  c.elapsed+=.1
+  p.x+=1
+  c.timeLap(p.x-1,p.z)
+  const ghost=c.ghostPose
+  assert.ok(Math.abs(ghost.x-(p.x+1))<1e-6)
+  assert.ok(Math.abs(ghost.yaw-Math.PI)<1e-6 && Math.abs(ghost.steer-.05)<1e-6)
+  assert.ok(Math.abs(c.lap.delta-.05)<1e-6)
+  p.x+=2
+  c.elapsed+=.02
+  c.timeLap(p.x-2,p.z)
+  assert.ok(Math.abs(c.lap.delta+.03)<1e-6)
+  c.elapsed=c.lap.start+.2+dt/2
+  p.x=lapGates[0].x+4.1
+  c.timeLap(p.x-.2,p.z)
+  assert.ok(Math.abs(c.lap.delta)<1e-6)
+  assert.equal(c.lap.frames[7],lapGates[0].x+4)
+  assert.equal(c.world.bodies.len(),cars)
+  c.elapsed+=c.ringBest.at(-1)
+  assert.equal(c.ghostPose,null)
+  c.resetCar()
+  assert.ok(!c.lap && !c.ghostPose && c.ringBest)
+})
+test('older ring splits remain the benchmark until a faster lap adds a ghost',t=>{
+  const splits=[25,50,75,100]
+  const c=session(t,{ringBests:{'0-1':splits}},true)
+  c.accept(lapJob)
+  passLapPoint(c,-1,1);passLapPoint(c,0,.1)
+  for(let i=1;i<=ring.length;i++){
+    passLapPoint(c,i,.14)
+    if(i===ring.length/4)assert.ok(c.lap.delta>0)
+  }
+  assert.equal(c.ringBest,splits)
+  assert.equal(c.ghostPose,null)
+  for(let i=1;i<=ring.length;i++)passLapPoint(c,i,.12)
+  assert.ok(c.ringBest.at(-1)<100 && c.ghostPose)
+  c.endJob()
+  assert.equal(c.ghostPose,null)
+})
+test('ring timing rejects the wrong direction, the street below, shortcuts and resets',t=>{
+  const c=session(t,{},true),p=c.player
+  c.accept(lapJob)
+  Object.assign(p,lapGates[0],{x:159})
+  c.timeLap(161,-400)
+  assert.ok(!c.lap)
+  Object.assign(p,{x:161,y:.51})
+  c.timeLap(159,-400)
+  assert.ok(!c.lap)
+  for(const invalid of [()=>passLapPoint(c,-4,.1),()=>passLapPoint(c,192,.1),()=>c.resetCar()]){
+    passLapPoint(c,-1,1);passLapPoint(c,0,.1)
+    assert.ok(c.lap)
+    invalid()
+    assert.equal(c.objective,lapGates[0])
+    assert.ok(!c.lap && !c.reward && !c.ringBest)
+  }
 })

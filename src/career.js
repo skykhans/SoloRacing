@@ -25,7 +25,11 @@ export function spec(id,build=factory(id)) {
     spring:1+suspension*.18,grip:1.32+tyre*.085+suspension*.025}
 }
 export function newProfile() {
-  return {jobs:[],credits:9000,selected:0,garage:{0:factory(0)},level:0,round:0,points:[0,0,0,0,0,0],records:{},ghosts:{},sectionBest:0,wins:0,completed:0,medals:[]}
+  return {jobs:[],credits:9000,selected:0,garage:{0:factory(0)},level:0,round:0,points:[0,0,0,0,0,0],records:{},ghosts:{},sectionBest:0,ringBests:{},wins:0,completed:0,medals:[]}
+}
+export function time(seconds) {
+  const ms=Math.floor(seconds*1000),pad=(n,w=2)=>String(n).padStart(w,'0')
+  return `${pad(Math.floor(ms/60000))}:${pad(Math.floor(ms/1000)%60)}.${pad(ms%1000,3)}`
 }
 export function purchase(profile,id,part) {
   const item=profile.garage[id]

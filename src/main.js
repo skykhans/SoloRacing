@@ -4,7 +4,7 @@ import {createView} from './view.js'
 import {Race} from './race.js'
 import {initPhysics,dt} from './physics.js'
 import {circuits} from './track.js'
-import {events,complete,spec,conditions,recordKey,parts,price,purchase} from './career.js'
+import {events,complete,spec,conditions,recordKey,parts,price,purchase,time} from './career.js'
 import {openProfile} from './profile.js'
 import {openGarage,money} from './garage.js'
 import {icon} from './icons.js'
@@ -38,10 +38,6 @@ function locate(node,circuit,distance) {
 }
 function map(c) {
   return `<path d="${c.mapPath}" stroke="#1018278a" stroke-width="7" fill="none"/><path d="${c.mapPath}" stroke="white" stroke-width="3.4" fill="none"/>`
-}
-function time(seconds) {
-  const ms=Math.floor(seconds*1000),pad=(n,w=2)=>String(n).padStart(w,'0')
-  return `${pad(Math.floor(ms/60000))}:${pad(Math.floor(ms/1000)%60)}.${pad(ms%1000,3)}`
 }
 for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon)
 function sync() {
@@ -143,7 +139,7 @@ function preferences() {
   labels.wipers='驾驶舱自动雨刷'
   labels.vibration='手柄震动'
   if(state==='paused'&&config.street)delete labels.steering
-  if(state==='home'||config.solo)labels.ghost='计时幽灵车'
+  if(state==='home'||config.street||config.solo)labels.ghost='计时幽灵车'
   if(state==='home'){labels.quality='画面质量';labels.cycle='街头昼夜与天气循环'}
   return `<div class="prefs">${Object.entries(labels).map(([key,label])=>`<label>${label}<select name="${key}">${(options[key]??['关闭','开启']).map((v,i)=>`<option ${settings[key]===i?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</div>`
 }
@@ -231,7 +227,7 @@ function start(showPreview=false) {
       session.trial=true
       session.ghost=profile.ghosts[ghostKey(config.course,config.weather)]
     }
-    race=config.street?new City({...session,sectionBest:profile.sectionBest}):new Race(session)
+    race=config.street?new City({...session,sectionBest:profile.sectionBest,ringBests:profile.ringBests}):new Race(session)
     view.setGrid(race,!!settings.quality)
     $('hud').classList.toggle('city',!!config.street)
     $('hud').classList.remove('walking')
@@ -483,6 +479,7 @@ function frame(now) {
   }
   if(config.street&&race.reward){
     const job=race.reward
+    if(job.lap)profile.ringBests=race.ringBests
     profile.credits+=job.prize
     if(!profile.jobs.includes(job.name))profile.jobs.push(job.name)
     race.reward=null;save()
