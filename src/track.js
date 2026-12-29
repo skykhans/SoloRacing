@@ -72,3 +72,4 @@ export function circuit(id) {
   return {...route,id,length,track,samples,project,targetSpeed,line,mapPath,mapPoint}
 }
 export const circuits=routes.map((_,id)=>circuit(id))
+export const inTrackTunnel=(id,d)=>id===1 && d>530 && d<795

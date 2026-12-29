@@ -1,3 +1,5 @@
+import {inTrackTunnel} from './track.js'
+
 // Roadside scenery is partitioned in 100 m cells so distant detail can be culled.
 export function populate({id,length,track,random,item,box,cube,rock,pine,roof,light,grass,night}) {
   const coast=id===0,city=id===1,peak=id===2,royal=id===3,desert=id===4
@@ -36,7 +38,7 @@ export function populate({id,length,track,random,item,box,cube,rock,pine,roof,li
       }
     }
     if(city) {
-      const tunnel=d>530 && d<795
+      const tunnel=inTrackTunnel(id,d)
       if(tunnel){
         box(0x252737,d,0,8.9,23,1,5.5)
         for(const s of [-1,1]) {

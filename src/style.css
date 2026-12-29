@@ -3,7 +3,7 @@
 body,h1,h2 { margin:0 }
 body { overflow:hidden; user-select:none; -webkit-user-select:none; touch-action:manipulation }
 button,select { color:inherit; font:inherit; cursor:pointer; border:0; background:none; padding:0; -webkit-tap-highlight-color:transparent }
-button:focus-visible,select:focus-visible { outline:2px solid white; outline-offset:4px }
+button:focus-visible,select:focus-visible,.pad-focus { outline:2px solid white; outline-offset:4px }
 button { display:flex; align-items:center; justify-content:center; transition:background .18s,transform .18s,filter .18s }
 button:active { transform:scale(.96) }
 button:disabled { opacity:.45; cursor:default }
@@ -263,6 +263,8 @@ dialog.wide{width:min(596px,94vw)}
 #streetMap{width:clamp(118px,14vw,26vh);height:auto;border-radius:50%;border:3px solid #fff9;box-shadow:0 4px 22px #00112363;opacity:.92}
 .mission{left:4%;top:5%;background:linear-gradient(90deg,#091522d9,#0d192c65);border-left:4px solid #ffc245;padding:.7em 1em;font-size:clamp(13px,1.22vw,24px)}
 .mission span{display:block;font-size:.85em;color:#ffdb83;margin-top:.32em}
+#sectionSpeed{color:#ffacd6;font-weight:bold}
+#sectionSpeed:empty{display:none}
 #notice,#pursuit{left:50%;transform:translateX(-50%);width:max-content;max-width:60%;text-align:center;background:#0a1523dd;padding:.7em 1em;font-weight:bold;font-size:clamp(12px,1.06vw,23px);border-radius:5px}
 #notice{bottom:6%}#pursuit{top:16%;background:#c4172ae6}
 #notice:empty,#pursuit:empty{display:none}
@@ -273,6 +275,13 @@ dialog:has(.city-grid){width:min(925px,95vw)}
 #content .city-grid .entry{padding:10px 13px}
 #content .city-grid .go{margin-top:0}
 #atlas{display:block;width:100%;cursor:crosshair;border-radius:6px}
+#streetAction{position:absolute;right:4%;top:30%;padding:.7em 1em;border-radius:6px;background:#126b62;font-weight:bold}
+.places{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+@media(min-width:741px){#atlas{max-width:clamp(300px,90dvh - 268px,100%);margin:auto}}
+#content .places button{justify-content:center;font-size:13px;padding:8px}
+.jobs{display:grid;gap:7px;max-height:min(52vh,425px);overflow-y:auto;scrollbar-width:thin;touch-action:pan-y}
+.jobs .entry{text-align:left;gap:8px}
+.jobs .entry b{white-space:nowrap}
 
 @media(max-width:950px){.tabs button{padding:.5em .8em}.city-info{gap:3vw}.city-info button{padding-left:3vw}.city-grid{grid-template-columns:42% auto}.city-grid .entry{font-size:14px}}
 @media(max-width:740px){.tabs i{display:none}.city-info i{display:none}.city-info button{padding-left:2vw}.city-grid{grid-template-columns:1fr;gap:14px}#atlas{max-width:318px;margin:auto}#getIn{font-size:12px}#notice{max-width:47%}#pursuit{top:24%}}

@@ -25,7 +25,7 @@ export function spec(id,build=factory(id)) {
     spring:1+suspension*.18,grip:1.32+tyre*.085+suspension*.025}
 }
 export function newProfile() {
-  return {jobs:[],credits:9000,selected:0,garage:{0:factory(0)},level:0,round:0,points:[0,0,0,0,0,0],records:{},wins:0,completed:0,medals:[]}
+  return {jobs:[],credits:9000,selected:0,garage:{0:factory(0)},level:0,round:0,points:[0,0,0,0,0,0],records:{},ghosts:{},sectionBest:0,wins:0,completed:0,medals:[]}
 }
 export function purchase(profile,id,part) {
   const item=profile.garage[id]

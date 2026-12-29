@@ -1,4 +1,4 @@
-import { circuits, clamp, wrap } from './track.js'
+import { circuits, clamp, wrap, inTrackTunnel } from './track.js'
 import { spec, factory } from './career.js'
 import { createWorld, attachCar, drive, wheels, dt, vehicleState, rotation, syncCar, impact, driveOpponent } from './physics.js'
 
@@ -10,7 +10,7 @@ function entrant(id,vehicle,circuit,solo) {
 }
 
 export class Race {
-  constructor({laps=1,difficulty=1,solo=false,course=0,weather=0,vehicle=spec(0),aids={}}={}) {
+  constructor({laps=1,difficulty=1,solo=false,course=0,weather=0,vehicle=spec(0),aids={},trial=false,ghost}={}) {
     this.circuit=circuits[course]
     this.weather=weather
     this.grip=weather===3?.70:1
@@ -26,12 +26,14 @@ export class Race {
     this.times=[]
     this.sectors=[]
     this.replay=new Replay(this)
+    if(trial)this.trial=new TimeTrial(this,ghost)
   }
   get standings() {
     return [...this.cars].sort((a,b)=>a.finish&&b.finish?a.finish-b.finish:b.distance-a.distance)
   }
   get place(){return this.standings.indexOf(this.player)+1}
   get finished(){return this.times.length===this.laps}
+  get covered(){return inTrackTunnel(this.circuit.id,this.player.distance%this.circuit.length)}
   get gap() {
     const order=this.standings
     if(order.length<2)return null
@@ -82,12 +84,14 @@ export class Race {
         b.setEnabled(false)
       }
     }
+    this.trial?.sample(this)
     if(p.distance>=this.circuit.length*(this.sectors.length+1)/3) {
       const last=this.sectors.at(-1)
       this.sectors.push({at:this.elapsed,time:this.elapsed-(last?.at??0)})
       if(this.sectors.length%3===0) {
         this.times.push(this.elapsed-this.lapStart)
         this.lapStart=this.elapsed
+        this.trial?.finishLap(this)
       }
     }
     if(this.tick%8===0 || this.finished)this.replay.record(this)
@@ -139,10 +143,55 @@ export class Race {
   dispose(){this.world.free()}
 }
 
+// Lap-relative poses keep the ghost independent of the full race replay and collision world.
+const poseKeys=['x','y','z','yaw','pitch','roll','steer']
+class TimeTrial {
+  constructor(race,best) {
+    this.best=best
+    this.pose=vehicleState(race.player.spec,0,0,0)
+    this.beginLap(race)
+  }
+  beginLap(race) {
+    this.frames=[]
+    this.splits=[]
+    this.startTick=race.tick
+    this.delta=null
+    this.sample(race)
+  }
+  sample(race) {
+    const p=race.player,d=p.distance-race.times.length*race.circuit.length
+    if((race.tick-this.startTick)%8===0)for(const k of poseKeys)this.frames.push(p[k])
+    if(d>=this.splits.length*20){
+      const t=race.elapsed-race.lapStart,i=this.splits.length
+      this.splits.push(t)
+      if(this.best?.splits[i]!==undefined)this.delta=t-this.best.splits[i]
+    }
+  }
+  finishLap(race) {
+    const time=race.times.at(-1)
+    if(!this.best || time<this.best.time){
+      if((race.tick-this.startTick)%8)for(const k of poseKeys)this.frames.push(race.player[k])
+      this.best={time,frames:new Float32Array(this.frames),splits:new Float32Array(this.splits)}
+    }
+    if(!race.finished)this.beginLap(race)
+  }
+  at(time) {
+    const best=this.best
+    if(!best || time>=best.time)return null
+    const n=poseKeys.length,t=time*15,i=Math.floor(t),f=(t-i)/Math.min(1,best.time*15-i)
+    for(let j=0;j<n;j++){
+      const index=i*n+j,a=best.frames[index],diff=best.frames[index+n]-a
+      this.pose[poseKeys[j]]=a+f*(j>=3?wrap(diff):diff)
+    }
+    return this.pose
+  }
+}
+
 // 15 Hz pose samples, interpolated independently of the physics step during playback.
-const fields=['x','y','z','pitch','roll','damage','hitX','hitZ','grounded','distance','lane','yaw','angle','speed','steer','rpm','gear','heat','brake','slip','retired']
+const fields=['x','y','z','pitch','roll','damage','hitX','hitZ','grounded','distance','lane','yaw','angle','speed','steer','rpm','gear','heat','brake','slip','retired','ax','ay','drift','shifting']
 const stride=fields.length+12
 class Replay {
+  get covered(){return inTrackTunnel(this.circuit.id,this.player.distance%this.circuit.length)}
   constructor(race) {
     this.frames=[]
     this.circuit=race.circuit

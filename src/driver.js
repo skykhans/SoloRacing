@@ -31,7 +31,7 @@ export function driver(scene, assets) {
       root.position.set(-0.437, car.spec.id === 3 ? -0.068 : 0.012, 0.16)
       root.rotation.y = 0
     } else {
-      root.position.set(p.x, 0.008, p.z)
+      root.position.set(p.x, p.y-.882, p.z)
       root.rotation.y = -PI / 2 - p.facing
     }
     const stride = car ? 0 : Math.min(1, p.speed * 0.17),

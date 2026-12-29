@@ -88,21 +88,20 @@ function disposeScene(scene,assets) {
   for(const m of materials){if(m.map!==assets.shadow&&!assets.plates.includes(m.map))m.map?.dispose();m.roughnessMap?.dispose();m.dispose()}
   scene.clear()
 }
-function lighting(scene,assets,weather) {
-  const colors=[0xb5d4ec,0xe9a476,0x101728,0x899dae]
-  scene.fog=new T.FogExp2(colors[weather],[.0026,.003,.004,.006][weather])
+function lighting(scene,assets,weather,street) {
+  const colors=[0xb5d4ec,street?0xea927b:0xe9a476,0x101728,0x899dae]
+  scene.fog=new T.FogExp2(colors[weather])
   const panorama=weather===1?assets.sunset:assets.sky
   scene.environment=panorama
-  scene.environmentIntensity=[.74,1.04,.13,.38][weather]
   const sky=new T.Mesh(new T.SphereGeometry(950,48,28),new T.ShaderMaterial({
     side:T.BackSide,depthWrite:false,
-    uniforms:{sky:{value:panorama},weather:{value:weather}},
+    uniforms:{sky:{value:assets.sky},sunset:{value:assets.sunset},phase:{value:weather}},
     vertexShader:`varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w;}`,
-    fragmentShader:`uniform sampler2D sky;uniform int weather;varying vec3 ray;
-      void main(){vec3 n=normalize(ray);
+    fragmentShader:`uniform sampler2D sky,sunset;uniform float phase;varying vec3 ray;
+      vec3 atmosphere(vec3 n,int weather){
         vec2 uv=vec2(atan(n.z,n.x)*.159155+.5,asin(n.y)*.31831+.5);
         if(weather==1)uv.y=.441+.166*(1.-smoothstep(.7,1.,n.x))+asin(n.y)*.5;
-        vec3 c=texture2D(sky,uv).rgb;
+        vec3 c=weather==1?texture2D(sunset,uv).rgb:texture2D(sky,uv).rgb;
         float k=dot(c,vec3(.28,.62,.1));
         if(weather==1){
           float d=length(n-normalize(vec3(1.,.044,0.)));
@@ -110,11 +109,32 @@ function lighting(scene,assets,weather) {
         }
         if(weather==2)c=c*vec3(.032,.049,.108)+vec3(.006,.008,.028);
         if(weather==3)c=vec3(.37,.46,.56)*(.2+k*.81);
+        return c;
+      }
+      void main(){
+        vec3 n=normalize(ray);
+        int a=int(phase);
+        vec3 c=atmosphere(n,a);
+        if(fract(phase)>0.)c=mix(c,atmosphere(n,a==3?0:a+1),fract(phase));
         gl_FragColor=vec4(c,1.);
       }`
   }))
-  scene.add(sky,new T.HemisphereLight(weather===1?0xffe2d3:0xe1ebff,0xcea688,[1.47,1.36,.39,1.17][weather]))
-  return sky
+  const ambient=new T.HemisphereLight(weather===1?0xffe2d3:0xe1ebff,0xcea688)
+  scene.add(sky,ambient)
+  const fog=colors.map(c=>new T.Color(c)),sunColors=[0xfff6e7,0xffcda3,0x839bff,0xc7d9ef].map(c=>new T.Color(c))
+  return {sky,update(phase,lights){
+    const a=Math.floor(phase),b=(a+1)%4,t=phase-a
+    const mix=list=>T.MathUtils.lerp(list[a],list[b],t)
+    sky.material.uniforms.phase.value=phase
+    ambient.intensity=mix([1.47,1.36,.39,1.17])
+    scene.environmentIntensity=mix([.74,1.04,.13,.38])
+    scene.fog.color.lerpColors(fog[a],fog[b],t)
+    scene.fog.density=mix([.0026,.003,.004,.006])*(street?.58:1)
+    for(const light of lights){
+      light.intensity=mix([2.24,2.76,.38,.96])
+      light.color.lerpColors(sunColors[a],sunColors[b],t)
+    }
+  }}
 }
 export async function createView(canvas) {
   const renderer=new T.WebGLRenderer({canvas,powerPreference:'high-performance'})
@@ -124,11 +144,13 @@ export async function createView(canvas) {
   const camera=new T.PerspectiveCamera(55,1,.08,1150),rear=new T.PerspectiveCamera(31,4,.1,220)
   const post=postProcess(renderer,camera),cab=cockpit(camera)
   const probe=new T.CubeCamera(.3,220,new T.WebGLCubeRenderTarget(96,{type:T.HalfFloatType}))
-  let reflected,studio,city,scene,csm,sky,cars=[],line,effects,lamp,showroom,high=true,lastProbe=-Infinity
+  let reflected,studio,city,scene,csm,lightRig,cars=[],line,effects,lamp,showroom,high=true,lastProbe=-Infinity,ghost
+  async function prepareCity(){assets.driver??=await assets.loadDriver()}
   function resize(){post.resize(high);csm?.updateFrustums()}
   window.addEventListener('resize',resize,{capture:true})
   function reset() {
     city?.dispose();city=null
+    if(ghost){ghost.tint.dispose();ghost.dispose();ghost=null}
     camera.removeFromParent()
     cab.dash.visible=false
     cars.forEach(model=>model.dispose());cars=[]
@@ -179,24 +201,33 @@ export async function createView(canvas) {
     camera.clearViewOffset()
     reset()
     const {weather,circuit}=race
-    sky=lighting(scene,assets,weather)
+    lightRig=lighting(scene,assets,weather,!circuit)
     if(circuit){
       createScenery(scene,circuit,weather,assets.normal)
       line=racingLine(circuit);scene.add(line.mesh)
       cars=race.cars.map(car=>createCar(assets,car.spec))
       scene.add(...cars.map(c=>c.root))
+      if(race.trial){
+        ghost=createCar(assets,race.player.spec)
+        const tint=new T.MeshBasicMaterial({color:0x65efff,transparent:true,opacity:.19,depthWrite:false})
+        ghost.root.traverse(o=>{
+          if(!o.isMesh)return
+          if(o.material.map===assets.shadow)o.geometry.setDrawRange(0,0)
+          o.material=tint;o.castShadow=false
+        })
+        ghost.root.visible=false
+        scene.add(ghost.root)
+        ghost.tint=tint
+      }
     } else {
       city=cityScene(scene,race,assets)
-      scene.fog.density*=.58
-      if(weather===1)scene.fog.color.set(0xea927b)
     }
-    effects=particles(scene,weather===3)
+    effects=particles(scene)
     csm=new CSM({camera,parent:scene,cascades:high?3:2,maxFar:165,shadowMapSize:high?1024:512,
       lightDirection:new T.Vector3(...(weather===1?[-1,-.46,-.18]:[.48,-.88,-.34])).normalize(),
-      lightIntensity:[2.24,2.76,.38,.96][weather],shadowBias:-.000093,lightMargin:90})
-    for(const sun of csm.lights) {
-      sun.shadow.normalBias=.023;sun.color.set([0xfff6e7,0xffcda3,0x839bff,0xc7d9ef][weather])
-    }
+      shadowBias:-.000093,lightMargin:90})
+    for(const sun of csm.lights)sun.shadow.normalBias=.023
+    lightRig.update(weather,csm.lights)
     scene.traverse(shadowMaterial)
     lamp=new T.SpotLight(0xe9f5ff,weather===2?570:270,90,.54,.62,1.63)
     scene.add(lamp,lamp.target)
@@ -218,14 +249,22 @@ export async function createView(canvas) {
     const dx=Math.cos(p.yaw),dz=Math.sin(p.yaw),walking=city&&!race.active
     if(!walking){q.y=p.y-.51;q.slope=p.pitch}
     const model=city?city.update(shadowMaterial):cars[0]
+    if(ghost){
+      const pose=!replaying&&settings.ghost&&race.trial.at(race.elapsed-race.lapStart)
+      const gap=pose?Math.hypot(p.x-pose.x,p.z-pose.z):0
+      ghost.root.visible=gap>1.8&&gap<180
+      if(ghost.root.visible){ghost.tint.opacity=.19*T.MathUtils.smoothstep(gap,1.8,6);ghost.pose(pose)}
+    }
     if(!city)for(const car of race.cars) {
       const model=cars[car.id],dist=Math.hypot(p.x-car.x,p.z-car.z)
       model.root.visible=!car.retired && dist<215
       if(model.root.visible)model.pose(car)
     }
     if(!city){line.mesh.visible=!!settings.hint&&!replaying;if(line.mesh.visible)line.update(race)}
-    effects(race,q,walking)
-    lamp.visible=!walking&&(race.weather!==0||circuit?.id===1)
+    const rain=effects(race,q,walking)
+    if(city&&settings.cycle)lightRig.update(race.phase,csm.lights)
+    lamp.visible=!walking&&(race.covered||race.weather!==0||circuit?.id===1||city&&settings.cycle)
+    if(city&&settings.cycle)lamp.intensity=270+300*Math.max(0,1-Math.abs(race.phase-2))
     lamp.position.set(p.x+dx*2,q.y+1.04,p.z+dz*2)
     const beam=city?q:circuit.track(p.distance+25)
     lamp.target.position.set(p.x+dx*24,beam.y-.14,p.z+dz*24)
@@ -240,15 +279,16 @@ export async function createView(canvas) {
       camera.lookAt(p.x,portrait?1.404:.87,z);camera.fov=portrait?Math.max(31,25/camera.aspect):31
     }else if(walking){
       const a=race.heading,back=race.cameraDistance(a,mode===1?5.4:3.18)
-      camera.position.set(p.x-Math.cos(a)*back,1.31+back*.174,p.z-Math.sin(a)*back)
+      camera.position.set(p.x-Math.cos(a)*back,p.y+.42+back*.174,p.z-Math.sin(a)*back)
       camera.rotation.set(-.157,-Math.PI/2-a,0,'YXZ');camera.fov=camera.aspect<1?63:56
     }else if(mode<4) {
       const [offset,up,tilt]=[[6.5,2.12,.108],[9,4,.181],[-1.42,1.19,.069],[.05,1.117,.025]][mode]
-      const a=p.yaw+(city&&mode<2?race.look:0)-(mode<2?.42:0)*p.angle
+      const kick=p.shifting?Math.sin(Math.PI*p.shifting/p.spec.shift):0
+      const a=p.yaw+(city&&mode<2?race.look:0)-(mode<2?.42:0)*(p.drift??0)
       const back=city&&mode<2?race.cameraDistance(a,offset):offset
-      camera.position.set(p.x-Math.cos(a)*back,q.y+up-q.slope*back+shake,p.z-Math.sin(a)*back)
-      camera.rotation.set(q.slope-tilt,-Math.PI/2-a,shake*.18+p.roll*(interior?1:.18),'YXZ')
-      camera.fov=(interior?68:52)+Math.min(1,p.speed/73)*9+Math.max(0,1.38-camera.aspect)*34
+      camera.position.set(p.x-Math.cos(a)*back,q.y+(race.covered?Math.min(3.38,up):up)-q.slope*back+shake,p.z-Math.sin(a)*back)
+      camera.rotation.set(q.slope-tilt+(p.ax??0)*.0014-.012*kick,-Math.PI/2-a,shake*.18+p.roll*(interior?1:.18)-(p.ay??0)*.0015,'YXZ')
+      camera.fov=(interior?68:52)+Math.min(1,p.speed/73)*11+Math.max(0,1.38-camera.aspect)*34-.65*kick
     } else if(mode===4) {
       const d=Math.floor(p.distance/65)*65+54,point=circuit.track(d,9.1)
       camera.position.set(point.x,point.y+3.7,point.z)
@@ -257,7 +297,7 @@ export async function createView(canvas) {
       camera.position.set(p.x-9*dx+6*dz,q.y+10,p.z-9*dz-6*dx)
       camera.lookAt(p.x+dx*5,q.y,p.z+dz*5);camera.fov=53
     }
-    sky.position.copy(camera.position)
+    lightRig.sky.position.copy(camera.position)
     camera.updateProjectionMatrix();camera.updateMatrixWorld()
     csm.updateFrustums();csm.update()
     cab.dash.visible=false
@@ -287,8 +327,9 @@ export async function createView(canvas) {
     if(model)model.root.visible=mode<2 || mode>=4
     cab.dash.visible=interior
     if(interior)cab.update(p)
-    post.draw(scene,p.speed,mode===4?camera.position.distanceTo(cars[0].root.position):focus,mirror)
+    post.draw(scene,p.speed,mode===4?camera.position.distanceTo(cars[0].root.position):focus,mirror,
+      interior?rain:0,race.elapsed,settings.wipers)
   }
-  return {setGrid,render,garage}
+  return {setGrid,render,garage,prepareCity}
 }
 const clampFov=distance=>Math.max(18,Math.min(66,650/distance))

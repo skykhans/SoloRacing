@@ -5,11 +5,15 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { streetSigns, signalPoles, streets, blocks, distance, edge, signal, ramp } from './city.js'
 import { texture, pavement, foliageMaterial } from './scenery.js'
 import { createCar } from './car.js'
+import { entryGap } from './roads.js'
+import { buildRoads } from './roadView.js'
+import { paints } from './career.js'
 
-function streetScene(scene, weather, normal) {
+function streetScene(scene, city, normal) {
+  const {weather}=city
   let seed = 1369
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  const lit = weather === 1 || weather === 2
+  const lit = weather === 1 || weather === 2 || city.aids.cycle
   const cube = new T.BoxGeometry(),
     leaf = new T.IcosahedronGeometry(1, 1),
     ball = new T.SphereGeometry(1, 8, 6)
@@ -34,20 +38,14 @@ function streetScene(scene, weather, normal) {
     temp.updateMatrix()
     groups.get(key).items.push([temp.matrix.clone(), new T.Color(color)])
   }
-  const ground = new T.PlaneGeometry(2 * edge + 60, 2 * edge + 60),
-    road = pavement(normal, weather === 3, random)
+  const road = pavement(normal, weather === 3, random)
   if (weather === 1) {
     road.roughness = 0.47
     road.metalness = 0.11
     road.normalScale.setScalar(0.16)
     road.color.set(0xadb5c6)
   }
-  const uv = ground.attributes.uv
-  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 64, uv.getY(i) * 64)
-  const asphalt = new T.Mesh(ground, road)
-  asphalt.receiveShadow = true
-  asphalt.rotation.x = -Math.PI / 2
-  scene.add(asphalt)
+  buildRoads(scene,road,place,matte,bulb,cube)
   for (const axis of [0, 1]) {
     const line = (a, b, y, l, w, h, c, mat, geo) =>
       axis ? place(b, y, a, w, h, l, c, mat, geo) : place(a, y, b, l, h, w, c, mat, geo)
@@ -62,6 +60,7 @@ function streetScene(scene, weather, normal) {
           for (let j = -1; j <= 1; j++) {
             const x = u + j * 45,
               lane = s + side * 12.7
+            if(axis?entryGap(lane,x):entryGap(x,lane))continue
             line(x, lane, 3.6, 0.17, 0.17, 7.2, 0x444344)
             line(x, lane, 1, 0.36, 0.36, 2, 0x454346)
             line(x, lane, 7.2, 0.18, 2.65, 0.16, 0xab8050)
@@ -278,7 +277,8 @@ function streetScene(scene, weather, normal) {
   paving.map.repeat.set(26, 26)
   for (const block of blocks) {
     const { x, z, kind } = block
-    place(x, 0.015, z, 137, 0.053, 137, kind === 'park' ? 0x697d34 : 0xdedbd8, kind === 'park' ? matte : paving)
+    if(!['garage','meet','interchange'].includes(kind)&&Math.abs(z)!==400)
+      place(x, 0.015, z, 137, 0.053, 137, kind === 'park' ? 0x697d34 : 0xdedbd8, kind === 'park' ? matte : paving)
     if (kind === 'park') {
       for (let i = 0; i < 49; i++) tree(x + random() * 118 - 59, z + random() * 118 - 59, 1 + random() * 0.6)
       for (let j = 0; j < 140; j++) {
@@ -298,6 +298,30 @@ function streetScene(scene, weather, normal) {
         tree(x + j, z + s * 65)
         tree(x + s * 65, z + j)
       }
+    if(kind==='drum'){
+      place(x,4,z,48,8,36,0x9a392e)
+      for(const side of [-1,1]){
+        place(x,3,z+side*18.1,7,6,.28,0x3a2224)
+        for(let i=-5;i<=5;i++){
+          place(x+i*4,8.7,z+side*17.5,.48,1.5,.48,0xe8d8be)
+          if(i%2===0)place(x+i*4,6.3,z+side*18.5,.69,1,.69,0xff5124,bulb,ball)
+        }
+      }
+      for(const tier of [0,1]){
+        const y=8+tier*10,w=40-tier*7,d=28-tier*7
+        place(x,y+3.6,z,w,7.2,d,0x692a27)
+        for(const side of [-1,1])for(let j=-4;j<=4;j++){
+          const u=x+w*j/9
+          place(u,y+4,z+side*d/2,2.9,4,.3,0xffb55b,bulb)
+          place(u+1.8,y+3.6,z+side*(d/2+.7),.54,7.2,.54,0xc42e1e)
+          place(u,y+4,z+side*(d/2+.2),.16,4,.12,0x502424)
+        }
+        for(let k=0;k<8;k++){
+          place(x,y+7.2+k*.42,z,w+8-k*2,.47,d+8-k*3.1,k===0?0xffb646:0x21463f,k===0?bulb:matte)
+        }
+      }
+      continue
+    }
     for (const b of block.buildings) {
       const { x: bx, z: bz, h, w, depth, n } = b
       const wall = kind === 'court',
@@ -396,6 +420,11 @@ function streetScene(scene, weather, normal) {
   return (time) => {
     if (Math.floor(time) === lastPhase) return
     lastPhase = Math.floor(time)
+    if(city.aids.cycle){
+      road.roughness=.79-.59*city.rain
+      road.metalness=.035+.23*city.rain
+      for(const mat of facades)mat.emissiveIntensity=Math.min(1,city.phase,4-city.phase)
+    }
     lights.forEach(({ x, z, horizontal, phase }, i) =>
       heads.setColorAt(i, signal(x, z, time, horizontal) === phase ? colors[phase] : colors.off),
     )
@@ -593,7 +622,7 @@ function sedan(color, patrol) {
   return mergeGeometries(parts)
 }
 export function cityScene(scene, city, assets) {
-  const updateLights = streetScene(scene, city.weather, assets.normal)
+  const updateLights = streetScene(scene, city, assets.normal)
   const walk = driver(scene, assets),
     crowd = pedestrians(scene),
     models = new Map(),
@@ -621,6 +650,8 @@ export function cityScene(scene, city, assets) {
     carMesh([0xf9f9ef, 0x1c2537, 0x226677, 0xd19630, 0x445055, 0x922432][i % 6]),
   )
   const police = [0, 1, 2].map(() => carMesh(0xf3f5fb, true))
+  const rival=carMesh(0xff781d)
+  const distant=city.cars.map(car=>carMesh(paints[car.spec.build.color]))
   const beacon = new T.Group(),
     gold = new T.MeshBasicMaterial({ color: new T.Color(3, 1.47, 0.06), side: T.DoubleSide })
   const ring = new T.Mesh(new T.RingGeometry(4.7, 5, 48), gold)
@@ -663,8 +694,15 @@ export function cityScene(scene, city, assets) {
       )
     } else if (!city.active) walk(city.walker, city.elapsed)
     crowd(p, city.elapsed)
-    for (const car of city.cars) {
-      if (!models.has(car) && distance(p, car) < 115) {
+    for (const [i,car] of city.cars.entries()) {
+      const range=distance(p,car)
+      const far=distant[i]
+      far.visible=range>=48 && range<210
+      if(far.visible){
+        far.position.set(car.x,car.y-.51,car.z)
+        far.rotation.y=-Math.PI/2-car.yaw
+      }
+      if (!models.has(car) && range<48) {
         const model = createCar(assets, car.spec)
         scene.add(model.root)
         models.set(car, model)
@@ -672,7 +710,7 @@ export function cityScene(scene, city, assets) {
       }
       const model = models.get(car)
       if (model) {
-        model.root.visible = distance(car, p) < 115
+        model.root.visible = range<48
         if (model.root.visible) model.pose(car, tr?.car === car ? open : 0)
       }
     }
@@ -680,6 +718,7 @@ export function cityScene(scene, city, assets) {
     for (const [meshes, actors] of [
       [traffic, city.traffic],
       [police, city.patrol],
+      [[rival],[city.rival]],
     ])
       meshes.forEach((m, i) => {
         const car = actors[i]
@@ -692,7 +731,7 @@ export function cityScene(scene, city, assets) {
     lamps.forEach((l, i) => (l.visible = (Math.floor(city.elapsed * 6) + i) % 2 === 1))
     beacon.visible = !!city.objective
     if (beacon.visible) {
-      beacon.position.set(city.objective.x, 0.09, city.objective.z)
+      beacon.position.set(city.objective.x, (city.objective.y??0)+0.09, city.objective.z)
       beacon.scale.setScalar(city.onFootGoal ? 0.5 : 1)
       arrow.position.y = 4 + Math.sin(city.elapsed * 4) * 0.4
       arrow.rotation.y = city.elapsed * 2

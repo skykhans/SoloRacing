@@ -81,8 +81,8 @@ function gearing(car,speed,input,manual) {
   const throttle=gear===-1?input.reverse:input.gas
   const rev=Math.max(rpm(gear),gear===1 && throttle && !manual?spec.redline*.27:0)
   car.rpm=clamp(rev+(throttle?car.slip*1240:0),980,spec.redline)
-  car.throttle=!!throttle && !car.shifting && !input.brake && rev<spec.redline && !(gear===-1 && speed< -16)
-  return car.throttle ? torque(spec,car.rpm)*ratio(gear)*.91/radius : 0
+  car.throttle=throttle && !car.shifting && !input.brake && rev<spec.redline && !(gear===-1 && speed< -16) ? Number(throttle) : 0
+  return car.throttle*torque(spec,car.rpm)*ratio(gear)*.91/radius
 }
 
 // Pure pursuit supplies a steer angle, never a change of position or heading.
@@ -121,6 +121,7 @@ export function drive(body,car,race,input) {
   const {spec}=car,{circuit,aids}=race
   const a=car.yaw,c=Math.cos(a),s=Math.sin(a),v=body.linvel(),yaw=-body.angvel().y
   const u=v.x*c+v.z*s,lateral=v.z*c-v.x*s
+  car.drift=Math.atan2(-lateral,Math.max(5,Math.abs(u)))
   const up=suspension(race.world,body,car)
   const driveForce=gearing(car,u,input,aids.manual)*(1-car.damage*.38)
   const reversing=input.reverse || u< -1
@@ -157,7 +158,7 @@ export function drive(body,car,race,input) {
       car.tcs=true
     }
     if(brake || hand) {
-      const demand=hand?weight*.7:weight*(front?.5:.34)
+      const demand=hand?weight*.7:weight*(front?.5:.34)*brake
       const regulate=aids.abs && !hand && demand>traction*reserve && Math.abs(along)>1
       car.abs ||= regulate
       longitudinal=-Math.sign(along)*Math.min(Math.abs(along)*spec.kg*6,regulate?traction*reserve:demand)

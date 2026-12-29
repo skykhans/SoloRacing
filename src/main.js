@@ -4,18 +4,19 @@ import {createView} from './view.js'
 import {Race} from './race.js'
 import {initPhysics,dt} from './physics.js'
 import {circuits} from './track.js'
-import {events,complete,spec,conditions,recordKey} from './career.js'
+import {events,complete,spec,conditions,recordKey,parts,price,purchase} from './career.js'
 import {openProfile} from './profile.js'
 import {openGarage,money} from './garage.js'
 import {icon} from './icons.js'
 import {Engine} from './audio.js'
+import {Controller} from './gamepad.js'
 
 const $=id=>document.getElementById(id)
 const modal=$('modal'),content=$('content'),engine=new Engine(),keys=new Set()
 const options={mode:['单人竞速','计时挑战'],laps:['1 圈','2 圈','3 圈','5 圈'],difficulty:['简单','普通','困难'],
   camera:['追尾视角','远距视角','车头视角','驾驶舱'],manual:['自动','手动'],quality:['流畅','精细'],weather:conditions}
-const settings={street:true,cityWeather:1,mode:0,laps:2,difficulty:1,camera:0,sound:1,hint:1,manual:0,steering:1,abs:1,tcs:1,esc:1,weather:0,course:0,quality:1,mirror:0,
-  ...JSON.parse(localStorage.getItem('solo.settings'))}
+const settings={street:true,cityWeather:1,mode:0,laps:2,difficulty:1,camera:0,sound:1,hint:1,manual:0,steering:1,abs:1,tcs:1,esc:1,weather:0,course:0,quality:1,mirror:0,ghost:1,cycle:0,
+  vibration:1,wipers:1,...JSON.parse(localStorage.getItem('solo.settings'))}
 function storageError(error) {
   const warning=$('storageError')??document.body.appendChild(document.createElement('output'))
   warning.id='storageError'
@@ -27,6 +28,7 @@ const save=()=>write().catch(storageError)
 const activeCar=()=>spec(profile.selected,profile.garage[profile.selected])
 const selected=()=>circuits[settings.course]
 const best=(id,weather)=>profile.records[recordKey(id,weather)]
+const ghostKey=(id,weather)=>`${recordKey(id,weather)}-${profile.selected}`
 const physics=initPhysics()
 let state='home',race,view,refreshGarage,eventId,config,reward,countdown,lastFrame,accumulator,frameId,shift=0
 const dot=(color,r)=>`<circle r="${r}" fill="${color}" stroke="white" stroke-width="1.7"/>`
@@ -70,7 +72,9 @@ function sync() {
   if(settings.mode)$('difficulty').querySelector('b').textContent='无对手'
   $('sound').innerHTML=icon(settings.sound?'volume':'mute')
   $('sound').title=$('sound').ariaLabel=settings.sound?'静音':'开启声音'
-  $('best').textContent=pb?time(pb):'--:--.---'
+  const trial=settings.mode && profile.ghosts[ghostKey(c.id,settings.weather)]
+  $('best').textContent=(trial?.time||pb)?time(trial?.time??pb):'--:--.---'
+  $('best').previousElementSibling.lastChild.textContent=trial?'本车计时最佳':'最佳圈速'
 }
 sync()
 function change(key,index) {
@@ -128,14 +132,19 @@ $('career').onclick=()=>{
 }
 $('help').onclick=()=>{
   const guides=[['加速 / 刹车','W S','↑ ↓'],['左右转向','A D','← →'],['倒车','X'],['手刹','Space'],['降挡 / 升挡','Q E'],['切换视角','C'],['车身复位','R'],['暂停 / 继续','Esc']]
-  if(settings.street)guides.unshift(['上下车','F'],['地图 / 接任务','M'],['步行 / 奔跑','WASD','Shift'],['环顾','拖动'])
+  if(settings.street)guides.unshift(['上下车','F'],['地图 / 接任务','M'],['改装站 / 车聚互动','G'],['步行 / 奔跑','WASD','Shift'],['环顾','拖动'])
   panel('操作说明',guides.map(([action,...buttons])=>`<div class="line">${action}<span>${buttons.map(key=>`<kbd>${key}</kbd>`).join(' / ')}</span></div>`).join('')+
-    '<p>'+(settings.street?'点小地图接任务。停稳后下车，靠近蓝点换车。高速行驶或严重碰撞会引来追捕，拉开 130 米并保持 6 秒即可脱身。':'绿线加速，黄线收油，红线刹车。')+'低速按住 X 倒车，W 切回前进挡。触屏长按踏板和方向键。</p>')
+    `<p>标准手柄 · 左摇杆转向，RT 油门，LT 刹车，A 手刹，B 倒车，LB / RB 降挡 / 升挡，X 切换视角，方向键下复位，Start 暂停或继续。${settings.street?'Y 上下车，左摇杆步行，按住 A 奔跑，右摇杆环顾，View 地图，方向键上互动。':''}菜单用方向键选择，A 确认，B 返回。</p>
+    <p>雨天驾驶舱自动刮水，可在设置中关闭雨刷。</p>`+
+    '<p>'+(settings.street?'点小地图接任务或导航至车聚、地下改装站。到达后停稳按 G。靠近蓝点按 F 换车。高速行驶或严重碰撞会引来追捕，拉开 130 米并保持 6 秒即可脱身。':'绿线加速，黄线收油，红线刹车。计时挑战完成一圈后，可与同赛道、天气、车型的最佳幽灵车比较。')+'低速按住 X 倒车，W 切回前进挡。触屏长按踏板和方向键。</p>')
 }
 function preferences() {
   const labels={camera:'驾驶视角',manual:'换挡模式',steering:'转向辅助',hint:'动态行车线',mirror:'常开后视镜',abs:'防抱死 ABS',tcs:'牵引力控制 TCS',esc:'车身稳定 ESC',sound:'比赛音效'}
+  labels.wipers='驾驶舱自动雨刷'
+  labels.vibration='手柄震动'
   if(state==='paused'&&config.street)delete labels.steering
-  if(state==='home')labels.quality='画面质量'
+  if(state==='home'||config.solo)labels.ghost='计时幽灵车'
+  if(state==='home'){labels.quality='画面质量';labels.cycle='街头昼夜与天气循环'}
   return `<div class="prefs">${Object.entries(labels).map(([key,label])=>`<label>${label}<select name="${key}">${(options[key]??['关闭','开启']).map((v,i)=>`<option ${settings[key]===i?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</div>`
 }
 content.onchange=e=>change(e.target.name,e.target.selectedIndex)
@@ -155,12 +164,13 @@ function screen(mode) {
   $('hud').hidden=mode!=='running'
   $('playback').hidden=mode!=='replay'
 }
-async function load(action) {
+async function load(action,street=false) {
   if(state==='loading')return
   state='loading';modal.close()
   panel('正在载入','<div class="loading"></div>',false)
   try {
     view??=await createView($('view'))
+    if(street)await view.prepareCity()
     await physics
     modal.close()
     action()
@@ -217,7 +227,11 @@ function start(showPreview=false) {
   load(()=>{
     race?.dispose()
     const session={...config,vehicle:activeCar(),aids:settings}
-    race=config.street?new City(session):new Race(session)
+    if(config.solo && eventId===undefined){
+      session.trial=true
+      session.ghost=profile.ghosts[ghostKey(config.course,config.weather)]
+    }
+    race=config.street?new City({...session,sectionBest:profile.sectionBest}):new Race(session)
     view.setGrid(race,!!settings.quality)
     $('hud').classList.toggle('city',!!config.street)
     $('hud').classList.remove('walking')
@@ -240,7 +254,7 @@ function start(showPreview=false) {
     $('signals').innerHTML='<i></i>'.repeat(5)
     countdown=3/dt;accumulator=0
     screen('running');draw();beginFrames()
-  })
+  },config.street)
 }
 function home() {
   clearInputs()
@@ -267,6 +281,28 @@ function openMap(){
   if(state!=='running'||!config.street)return
   suspend();mapPanel(race,profile,panel,resume)
 }
+function streetAction(){
+  if(race.atMeet){race.accept(jobs.findIndex(j=>j.duel));return}
+  if(!race.atShop)return
+  suspend()
+  const car=race.active
+  function workshop(){
+    const upgrades=car===race.cars[0]?parts.map((name,i)=>{
+      const level=car.spec.build.levels[i],cost=price(level)
+      return `<button data-part="${i}" ${!cost||cost>profile.credits?'disabled':''}>${name} · ${level}/3<b>${cost?money(cost):'已满级'}</b></button>`
+    }).join(''):'<p>街头借用的车仅可维修。驾驶自己的座驾到店可升级性能。</p>'
+    panel('地下改装站',`<div class="balance">${car.spec.name}<b>${money(profile.credits)}</b></div>${upgrades}
+      <button id="repair" ${!car.damage?'disabled':''}>维修车身 · 损伤 ${Math.round(car.damage*100)}%<b>免费</b></button><button class="go">驶离工位</button>`)
+    $('repair').onclick=()=>{car.damage=0;workshop()}
+    for(const b of content.querySelectorAll('[data-part]'))b.onclick=()=>{
+      if(purchase(profile,profile.selected,+b.dataset.part)){
+        car.spec=activeCar();save();workshop()
+      }
+    }
+    content.querySelector('.go').onclick=resume
+  }
+  workshop()
+}
 function pause() {
   if(state!=='running')return
   suspend()
@@ -287,6 +323,7 @@ $('camera').onclick=camera
 $('pause').onclick=pause
 $('openMap').onclick=openMap
 $('getIn').onclick=()=>race.interact()
+$('streetAction').onclick=streetAction
 let pointer
 $('view').onpointerdown=e=>{
   if(!['running','preview'].includes(state)||!config.street)return
@@ -305,12 +342,16 @@ $('start').onclick=()=>launch()
 window.addEventListener('blur',pause)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
 function press(code) {
+  keys.add(code)
+  action(code)
+}
+function action(code){
   if(config.street&&code==='KeyM'){openMap();return}
+  if(config.street&&code==='KeyG'){streetAction();return}
   if(config.street&&code==='KeyF')race.interact()
   if(code==='KeyC')camera()
   if(code==='KeyR'&&!countdown)race.resetCar()
   if(code==='KeyE'||code==='KeyQ')shift=code==='KeyE'?1:-1
-  keys.add(code)
 }
 window.addEventListener('keydown',e=>{
   if(modal.open){if(e.code==='KeyM'&&!e.repeat&&$('atlas'))resume();return}
@@ -332,10 +373,63 @@ for(const b of document.querySelectorAll('[data-key]')) {
   b.onlostpointercapture=()=>keys.delete(b.dataset.key)
 }
 const pressed=(a,b)=>keys.has(a)||keys.has(b)
+let padInput,controller
+const actions={2:'KeyC',3:'KeyF',4:'KeyQ',5:'KeyE',8:'KeyM',12:'KeyG',13:'KeyR'}
+function menuInput(button){
+  if(button===1 || state==='paused'&&(button===9 || button===8&&$('atlas'))){
+    if(modal.open)closePanel()
+    else if(state==='garage'||state==='preview')home()
+    else if(state==='replay')$('playExit').click()
+    return
+  }
+  const root=modal.open?content:state==='home'?$('home'):$('game')
+  const items=[...root.querySelectorAll('button:enabled,select')].filter(el=>el.getClientRects().length)
+  const i=items.indexOf(document.activeElement),item=items[i]
+  function focus(el){
+    el.focus()
+    el.classList.add('pad-focus')
+    el.addEventListener('blur',()=>el.classList.remove('pad-focus'),{once:true})
+  }
+  if(button===0){
+    if(item)item.click()
+    else if(state==='home'&&!modal.open)launch()
+    else if(items.length)focus(items[0])
+  }else if(button>=12 && items.length){
+    const step=button===12||button===14?-1:1
+    if(item?.tagName==='SELECT'&&button>=14){
+      item.selectedIndex=(item.selectedIndex+step+item.length)%item.length
+      change(item.name,item.selectedIndex)
+    }else focus(items[i<0?0:(i+step+items.length)%items.length])
+  }
+}
+function pollPad(now){
+  const pad=navigator.getGamepads()[controller.index]
+  if(!pad){controller=padInput=null;return}
+  padInput=controller.read(pad,!!race&&!race.active&&config.street)
+  if(document.hasFocus()){
+    const previous=state
+    for(const button of padInput.pressed){
+      if(state==='running'){
+        if(button===9)pause()
+        else if(actions[button])action(actions[button])
+      }else if(state!=='loading')menuInput(button)
+      if(previous!==state)break
+    }
+    if(settings.vibration && state==='running' && race.player!==race.walker)
+      controller.vibrate(pad.vibrationActuator,race,now)
+  }
+  requestAnimationFrame(pollPad)
+}
+window.addEventListener('gamepadconnected',({gamepad})=>{
+  if(gamepad.mapping!=='standard'||controller)return
+  controller=new Controller()
+  controller.index=gamepad.index
+  requestAnimationFrame(pollPad)
+})
 function draw() {
   const p=race.player,c=race.circuit,elapsed=race.elapsed
   view.render(race,settings.camera,settings)
-  engine.update(race,settings.sound)
+  engine.update(race,settings.sound,settings.camera===3)
   $('hud').classList.toggle('mirror',!!settings.mirror||settings.camera===3)
   $('hud').classList.toggle('manual',!!settings.manual)
   $('flash').style.opacity=race.impact
@@ -352,7 +446,9 @@ function draw() {
   $('clock').textContent=time(race.finished?race.times.at(-1):elapsed-race.lapStart)
   const pb=best(c.id,race.weather),gap=race.gap
   $('previous').textContent=race.times.length?'上一圈  '+time(race.times.at(-1)):pb?'最佳  '+time(pb):''
-  $('gap').textContent=gap?`${gap.ahead?'领先':'落后'} ${gap.time.toFixed(2)} s`:''
+  const delta=race.trial?.delta
+  $('gap').textContent=gap?`${gap.ahead?'领先':'落后'} ${gap.time.toFixed(2)} s`:
+    race.trial&&settings.ghost?(delta==null?'记录本车轨迹':`幽灵车 · ${delta<=0?'领先':'落后'} ${Math.abs(delta).toFixed(2)} s`):''
   $('sectors').textContent=race.sectors.slice(-3).map((s,i)=>`S${(Math.max(0,race.sectors.length-3)+i)%3+1}  ${s.time.toFixed(3)}`).join('   ')
   instruments(p)
   $('hint').textContent=Math.abs(p.angle)>1.7?'逆向行驶 · R 复位':settings.hint&&p.speed>c.targetSpeed(p.distance,10.4*race.grip)?'减速入弯':''
@@ -371,13 +467,19 @@ function instruments(p) {
 }
 function frame(now) {
   accumulator+=Math.min((now-lastFrame)/1000,.2);lastFrame=now
-  const input={run:pressed('ShiftLeft','ShiftRight'),gas:pressed('KeyW','ArrowUp'),brake:pressed('KeyS','ArrowDown'),slide:keys.has('Space'),reverse:keys.has('KeyX'),
-    turn:Number(pressed('KeyD','ArrowRight'))-Number(pressed('KeyA','ArrowLeft')),shift}
+  const input={run:pressed('ShiftLeft','ShiftRight')||padInput?.run,gas:pressed('KeyW','ArrowUp')||padInput?.gas,
+    brake:pressed('KeyS','ArrowDown')||padInput?.brake,slide:keys.has('Space')||padInput?.slide,reverse:keys.has('KeyX')||padInput?.reverse,
+    turn:Number(pressed('KeyD','ArrowRight'))-Number(pressed('KeyA','ArrowLeft'))||padInput?.turn||0,look:padInput?.look,shift}
+  if(config.street&&race.active&&pointer===undefined)race.look=(input.look||0)*Math.PI
   const laps=race.times?.length
   while(accumulator>=dt) {
     if(countdown>0)countdown--
     else {race.update(input);shift=input.shift=0}
     accumulator-=dt
+  }
+  if(config.street&&race.sectionBest>profile.sectionBest){
+    profile.sectionBest=race.sectionBest
+    save()
   }
   if(config.street&&race.reward){
     const job=race.reward
@@ -387,7 +489,12 @@ function frame(now) {
   }
   if(!config.street&&laps<race.times.length) {
     const key=recordKey(race.circuit.id,race.weather),lap=race.times.at(-1)
-    if(!profile.records[key]||lap<profile.records[key]){profile.records[key]=lap;save()}
+    const improved=!profile.records[key]||lap<profile.records[key]
+    if(improved)profile.records[key]=lap
+    const id=ghostKey(race.circuit.id,race.weather)
+    const faster=race.trial && race.trial.best!==profile.ghosts[id]
+    if(faster)profile.ghosts[id]=race.trial.best
+    if(improved||faster)save()
   }
   draw()
   if(race.finished){

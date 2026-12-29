@@ -25,11 +25,18 @@ export async function loadAssets(renderer) {
     const {scene}=await gltf.loadAsync(url)
     return Object.fromEntries(scene.children.map(mesh=>[mesh.name,mesh]))
   }
-  const [bodies,wheel,normal,sky,driver,sunset]=await Promise.all([
-    Promise.all(Object.keys(bodyFiles).sort().map(file=>load(bodyFiles[file]))),load(wheelUrl),ktx.loadAsync(aggregate),new T.TextureLoader().loadAsync(skyUrl),gltf.loadAsync(driverUrl),new T.TextureLoader().loadAsync(sunsetUrl)])
+  const [bodies,wheel,normal,sky,sunset]=await Promise.all([
+    Promise.all(Object.keys(bodyFiles).sort().map(file=>load(bodyFiles[file]))),load(wheelUrl),ktx.loadAsync(aggregate),new T.TextureLoader().loadAsync(skyUrl),new T.TextureLoader().loadAsync(sunsetUrl)])
   draco.dispose()
   ktx.dispose()
-  driver.scene.getObjectByName('Driver').material.map.anisotropy=8
+  async function loadDriver() {
+    const decoder=new DRACOLoader(manager).setWorkerLimit(1)
+    try {
+      const {scene}=await new GLTFLoader(manager).setDRACOLoader(decoder).loadAsync(driverUrl)
+      scene.getObjectByName('Driver').material.map.anisotropy=8
+      return scene
+    } finally {decoder.dispose()}
+  }
   sunset.mapping=T.EquirectangularReflectionMapping;sunset.colorSpace=T.SRGBColorSpace
   const plates=bodies.map((body,id)=>texture(512,128,(ctx,w,h)=>{
     ctx.fillStyle='#0d2852';ctx.fillRect(0,0,w,h);ctx.strokeStyle='#d8e3ff';ctx.lineWidth=6;ctx.strokeRect(6,6,w-12,h-12)
@@ -52,7 +59,7 @@ export async function loadAssets(renderer) {
   const shadow=new T.CanvasTexture(shade)
   const gtWheel={...wheel,Rim0:bodies[0].Spokes}
   delete bodies[0].Spokes
-  return {bodies,gtWheel,wheel,normal,sky,shadow,driver:driver.scene,sunset,plates}
+  return {bodies,gtWheel,wheel,normal,sky,shadow,loadDriver,sunset,plates}
 }
 
 const surface=(color,metalness,roughness)=>new T.MeshStandardMaterial({color,metalness,roughness,side:T.DoubleSide})

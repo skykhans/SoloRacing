@@ -2,11 +2,13 @@ import * as T from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { clamp } from './track.js'
 
+export const wiperPhase=t=>t/1.8%1
+
 export function postProcess(renderer,camera) {
   const target=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthTexture:new T.DepthTexture(1,1),samples:2})
   const mirror=new T.WebGLRenderTarget(512,128)
   const u={image:{value:target.texture},depthTex:{value:target.depthTexture},rear:{value:mirror.texture},
-    pixel:{value:new T.Vector2()},motion:{value:0},focus:{value:0},showMirror:{value:false},detailed:{value:true}}
+    glass:{value:new T.Vector4()},pixel:{value:new T.Vector2()},motion:{value:0},focus:{value:0},showMirror:{value:false},detailed:{value:true}}
   const quad=new FullScreenQuad(new T.ShaderMaterial({
     uniforms:u,depthWrite:false,depthTest:false,
     vertexShader:`varying vec2 vUv;
@@ -14,9 +16,50 @@ export function postProcess(renderer,camera) {
     fragmentShader:`varying vec2 vUv;
       uniform sampler2D image,depthTex,rear;
       uniform vec2 pixel;
+      uniform vec4 glass;
       uniform float motion,focus;
       uniform bool showMirror,detailed;
       float distanceAt(vec2 uv){return .08 / (1.00006957-texture2D(depthTex,uv).x);}
+      vec3 windshield(vec3 color){
+        vec2 scale=vec2(pixel.y/pixel.x,1.)*glass.z;
+        vec2 p=(vUv-.5)*scale;
+        if(abs(p.x)>.85-.29*p.y || p.y<-.29 || p.y>.56 || distanceAt(vUv)<1.45)return color;
+        vec2 arm=p+vec2(0.,.3);
+        float r=length(arm),wet=glass.x;
+        if(glass.w>=0. && r<.79){
+          float a=atan(arm.y,-arm.x);
+          float blade=.07+1.5*(1.-cos(6.283185*glass.w));
+          float edge=abs(sin(a-blade))*r;
+          float width=r<.22?.005:.009;
+          if(abs(a-blade)<1.57 && edge<width+.002){
+            vec3 rubber=vec3(.006+.047*smoothstep(width-.004,width,edge));
+            return mix(rubber,color,smoothstep(width,width+.002,edge));
+          }
+          // Invert the cosine stroke to find the last pass over this point.
+          if(r>.22 && a>.07 && a<3.07){
+            float pass=acos(1.-(a-.07)/1.5)/6.283185;
+            float age=min(fract(glass.w-pass),fract(glass.w+pass));
+            wet*=smoothstep(.02,.62,age);
+          }
+        }
+        vec2 grid=p*32.;
+        grid.x+=sin(grid.y*.48)*.62;
+        grid.y+=cos(grid.x*.41)*.53;
+        vec3 seed=fract(vec3(floor(grid).xyx)*vec3(.1031,.103,.0973));
+        seed+=dot(seed,seed.yzx+33.33);
+        vec3 rnd=fract((seed.xxy+seed.yzz)*seed.zyx);
+        float age=fract(rnd.z+glass.y*(.29+.24*rnd.x));
+        float size=(.065+.19*rnd.y*rnd.y)*smoothstep(0.,.15,age)*(1.-smoothstep(.52,.86,age));
+        vec2 uv=fract(grid)-.5-(rnd.xy-.5)*vec2(.47,.29);
+        uv.y=uv.y*.84+.19*(age*age-.4);
+        float d=length(uv);
+        if(d>=size)return color;
+        vec2 normal=uv/size;
+        vec3 lens=texture2D(image,vUv+normal*.015/scale).rgb;
+        float glint=1.-smoothstep(.09,.44,length(normal-vec2(-.31,.43)));
+        lens=lens*(.94-.32*normal.y)+vec3(.72,.84,1.)*(.05+.64*glint);
+        return mix(color,lens,wet*smoothstep(0.,.055,size-d));
+      }
       void main(){
         vec2 center=vUv-vec2(.5,.57);
         vec3 color=texture2D(image,vUv).rgb;
@@ -34,6 +77,7 @@ export function postProcess(renderer,camera) {
           }
           color=((color+sum)/9.)*(1.-ao*.052)+glow*.032;
         }
+        if(glass.x>.02)color=windshield(color);
         color*=1.035-dot(center,center)*.28;
         if(showMirror){
           vec2 uv=vec2((.5-vUv.x)*3.85+.5,(vUv.y-.87)*9.5);
@@ -57,7 +101,8 @@ export function postProcess(renderer,camera) {
     camera.aspect=w/h
     camera.updateProjectionMatrix()
   }
-  function draw(scene,speed=0,focus=0,showMirror=false) {
+  function draw(scene,speed=0,focus=0,showMirror=false,rain=0,time=0,wipers=false) {
+    u.glass.value.set(rain,time,2/camera.projectionMatrix.elements[5],wipers?wiperPhase(time):-1)
     u.showMirror.value=showMirror
     u.motion.value=clamp((speed-27)/52,0,1)*.064
     u.focus.value=focus
@@ -93,14 +138,15 @@ export function racingLine(circuit) {
   return {mesh,update}
 }
 
-function tyreMarks(scene,wet) {
+function tyreMarks(scene) {
   const capacity=1600,points=new T.BufferAttribute(new Float32Array(capacity*18),3).setUsage(T.DynamicDrawUsage)
   const geo=new T.BufferGeometry().setAttribute('position',points)
-  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x080a0d,side:T.DoubleSide,transparent:true,opacity:wet?.32:.6,depthWrite:false}))
+  const mesh=new T.Mesh(geo,new T.MeshBasicMaterial({color:0x080a0d,side:T.DoubleSide,transparent:true,depthWrite:false}))
   mesh.frustumCulled=false;scene.add(mesh)
   const prev=[]
   let cursor=0,owner
-  return (car,delta)=>{
+  return (car,delta,wet)=>{
+    mesh.material.opacity=wet?.32:.6
     if(delta<0)cursor=0
     if(car!==owner || delta<0 || delta>.3)prev.length=0
     owner=car
@@ -127,8 +173,8 @@ function tyreMarks(scene,wet) {
     geo.setDrawRange(0,Math.min(cursor,capacity)*6)
   }
 }
-export function particles(scene,wet) {
-  const marks=tyreMarks(scene,wet)
+export function particles(scene) {
+  const marks=tyreMarks(scene)
   const drops=new Float32Array(950*6)
   for(let i=0;i<drops.length;i+=6) {
     const x=Math.random()*44-22,y=Math.random()*21,z=Math.random()*55-27.5
@@ -136,7 +182,6 @@ export function particles(scene,wet) {
   }
   const rain=new T.LineSegments(new T.BufferGeometry().setAttribute('position',new T.BufferAttribute(drops,3)),
     new T.LineBasicMaterial({color:0xc3daee,transparent:true,opacity:.4,depthWrite:false}))
-  rain.visible=wet
   scene.add(rain)
   const sparks=new T.Points(new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute(Array.from({length:135},()=>Math.random()-.5),3)),
     new T.PointsMaterial({color:new T.Color(6,1.5,.12),size:.067}))
@@ -152,9 +197,12 @@ export function particles(scene,wet) {
   let last=0,index=0
   return (race,q,walking)=>{
     const p=race.player,t=race.elapsed,delta=clamp(t-last,0,.1)
-    marks(walking?null:p,t-last)
+    const strength=race.covered?0:race.rain??Number(race.weather===3)
+    const wet=strength>.02
+    rain.visible=wet
+    rain.material.opacity=.4*strength
+    marks(walking?null:p,t-last,wet)
     if(wet){
-      rain.visible=!(race.circuit?.id===1 && p.distance%race.circuit.length>530 && p.distance%race.circuit.length<795)
       rain.position.set(p.x,q.y-5,p.z)
       const attr=rain.geometry.attributes.position
       for(let i=0;i<drops.length;i+=6){drops[i+1]=(drops[i+1]+21-delta*23)%21;drops[i+4]=drops[i+1]+.56}
@@ -180,5 +228,6 @@ export function particles(scene,wet) {
       sprite.material.opacity=(.65-age)*(wet?.32:.78)
     }
     last=t
+    return strength
   }
 }

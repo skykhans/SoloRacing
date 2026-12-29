@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat'
 import { attachCar, vehicleState, drive, dt, rotation, syncCar, impact } from './physics.js'
 import { clamp, wrap } from './track.js'
+import { groundRects, surfaces, structures, entryGap, ring, ringIndex, ringRoute, entrances as ramps,
+  inGarage, inTunnel, garageMouth, workshop, meet, speedTrap, speedGates, sectionLength } from './roads.js'
 import { spec, factory } from './career.js'
 
 export const edge = 640
@@ -115,6 +117,19 @@ export const jobs = [
     limit: 255,
     prize: 8400,
   },
+  {
+    name:'东环测速',brief:'从北入口向东上桥，在隧道内以 110 km/h 通过测速点。',
+    points:[ring[ramps[0]],speedTrap],speed:110,limit:180,prize:3400,
+    lines:['从高架北口向东上桥。','沿高架右弯进入隧道，达到 110 km/h 通过测速点。'],
+  },
+  {
+    name:'天桥漂移场',brief:'驶入车聚广场，时速超过 30 km/h，侧滑累计 300 分。',
+    points:[meet],drift:300,limit:150,prize:3600,
+  },
+  {
+    name:'南城约战',brief:'在车聚广场南侧向东出发，抢在阿岚前冲过终点。',
+    points:[point(-80,325),point(460,325)],duel:true,limit:160,prize:4600,
+  },
 ]
 export const blocks = []
 for (let i = -1; i < 7; i++)
@@ -123,14 +138,17 @@ for (let i = -1; i < 7; i++)
       z = streets[j + 1] + 80
     const park = (i === 1 && j === 2) || (i === 4 && j === 4)
     const old = (j < 2 && i < 4) || i === 0
-    const kind = park ? 'park' : old ? 'court' : i > 3 && j < 4 ? 'tower' : 'shops'
+    const kind = x===-80&&z===-240?'drum':x===240&&z===80?'garage':x===meet.x&&z===meet.z?'meet':
+      Math.abs(x)===400&&Math.abs(z)===400?'interchange':
+      park ? 'park' : old ? 'court' : i > 3 && j < 4 ? 'tower' : 'shops'
     const buildings = []
-    if (!park)
+    if(kind==='drum')buildings.push({x,z,h:27,w:48,depth:36})
+    if (['court','tower','shops'].includes(kind))
       for (const a of [-1, 1])
         for (const b of [-1, 1]) {
           const n = (i * 11 + j * 7 + 2 * a + b + 25) % 7
           const h = old ? 6 + n * 0.6 : kind === 'tower' ? 44 + n * 12 : 11 + n * 4
-          buildings.push({ x: x + a * 34, z: z + b * 34, h, w: old ? 55 : 52, depth: old ? 55 : 52, kind, n })
+          buildings.push({ x: x + a * 34, z: z + b * 34, h, w:Math.abs(x)===400?44:old ? 55 : 52, depth:Math.abs(z)===400?44:old ? 55 : 52, kind, n })
         }
     blocks.push({ x, z, kind, buildings })
   }
@@ -160,14 +178,54 @@ export function route(a, b) {
       const corner = Math.abs(s.x - a.x) > Math.abs(s.z - a.z) ? point(s.x, t.z) : point(t.x, s.z)
       points = [s, corner, t].filter((p, i, path) => distance(a, p) > 9 && (!i || distance(path[i - 1], p) > 1))
     }
+  if(points.length && distance(points.at(-1),b)<1)points.pop()
   return [...points, b]
 }
-function moveBody(actor, x, z, yaw) {
-  actor.body.setTranslation({ x, y: actor.spec ? 0.51 : 0.9, z }, true)
+export function navigation(p, target) {
+  const onRamp=Math.abs(Math.abs(p.z)-400)<9 && Math.abs(p.x)>16 && Math.abs(p.x)<50
+  const from=(p.y>1.6 && Math.abs(Math.max(Math.abs(p.x),Math.abs(p.z))-400)<36)||onRamp?ringIndex(p):-1
+  const to=target.y>0?ringIndex(target):-1
+  const path=[]
+  if(from>=0 && to>=0)path.push(...ringRoute(from,to))
+  else if(inGarage(p)&&target===workshop)path.push(target)
+  else{
+    let start=p,end=target
+    if(from>=0){
+      const exit=ramps[p.z>0?1:0]
+      path.push(...ringRoute(from,exit))
+      start=ring[exit]
+    }else if(inGarage(p)){
+      if(p.x>226)path.push(point(226,80))
+      path.push(garageMouth)
+      start=garageMouth
+    }
+    const entry=ramps[target.z>0?1:0]
+    if(to>=0)end=ring[entry]
+    else if(target===workshop)end=garageMouth
+    else if(target===meet && distance(p,meet)>65)end=point(-80,320)
+    path.push(...route(start,end))
+    if(to>=0)path.push(...ringRoute(entry,to))
+    else if(end!==target)path.push(target)
+  }
+  let meters=0,turn='',prev=p,heading
+  for(const q of path){
+    const d=distance(prev,q)
+    if(d<.01)continue
+    const a=Math.atan2(q.z-prev.z,q.x-prev.x)
+    if(!turn&&meters>9&&heading!==undefined&&Math.abs(wrap(a-heading))>.78)
+      turn=`${Math.ceil(meters)} m ${wrap(a-heading)>0?'右转':'左转'}`
+    meters+=d
+    heading=a
+    prev=q
+  }
+  return {path,meters:Math.ceil(meters),turn}
+}
+function moveBody(actor, x, z, yaw, y=actor.spec ? 0.51 : 0.9) {
+  actor.body.setTranslation({ x, y, z }, true)
   actor.body.setRotation(rotation(yaw), true)
   actor.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
   actor.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
-  Object.assign(actor, { x, z, yaw, speed: 0 })
+  Object.assign(actor, { x, y, z, yaw, speed: 0 })
 }
 function agent(world, x, z, yaw) {
   const body = world.createRigidBody(
@@ -198,11 +256,13 @@ function steer(car, target, pace) {
   )
 }
 export class City {
-  constructor({ vehicle, weather, aids }) {
+  constructor({ vehicle, weather, aids, sectionBest=0 }) {
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     this.world.timestep = dt
     this.aids = aids
     this.weather = weather
+    this.phase = weather
+    this.rain = Number(weather===3)
     this.grip = weather === 3 ? 0.7 : 1
     this.elapsed =
       this.tick =
@@ -216,6 +276,8 @@ export class City {
     this.job = null
     this.waypoint = null
     this.reward = null
+    this.sectionBest=sectionBest
+    this.section=null
     this.look = 0
     const box = (x, z, w, d, h = 5) =>
       this.world.createCollider(RAPIER.ColliderDesc.cuboid(w / 2, h / 2, d / 2).setTranslation(x, h / 2, z))
@@ -224,9 +286,12 @@ export class City {
       box((edge + 21) * s, 0, 2, (edge + 21) * 2)
       box(0, (edge + 21) * s, (edge + 21) * 2, 2)
     }
-    this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(edge + 22, 0.25, edge + 22).setTranslation(0, -0.25, 0),
-    )
+    for(const [x,u,z,v] of groundRects)
+      this.world.createCollider(RAPIER.ColliderDesc.cuboid((u-x)/2,.25,(v-z)/2).setTranslation((x+u)/2,-.25,(z+v)/2))
+    for(const {vertices,indices} of surfaces)
+      this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices,indices))
+    for(const {x,y,z,w,h,d} of structures)
+      this.world.createCollider(RAPIER.ColliderDesc.cuboid(w/2,h/2,d/2).setTranslation(x,y,z))
     const { length: l, width: w, x, z, rise: h } = ramp
     this.world.createCollider(
       RAPIER.ColliderDesc.convexHull(
@@ -252,13 +317,16 @@ export class City {
         ]),
       ).setTranslation(x, 0, z),
     )
-    const car = (model, x, z, yaw = 0) => {
-      const state = vehicleState(model, x, z, yaw)
+    const car = (model, x, z, yaw = 0, y=0) => {
+      const state = vehicleState(model, x, z, yaw,{y,slope:0})
       state.body = attachCar(this.world, state)
       state.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true)
       return state
     }
     this.cars = [car(vehicle, -248, 5), car(spec(2), -240, 9), car(spec(1), -260, 9), car(spec(3), -225, 9)]
+    this.secret=car(spec(3,{...factory(3),color:5,livery:1,levels:[3,3,3,3]}),286,48,Math.PI,-4.8)
+    this.cars.push(this.secret)
+    for(let i=0;i<4;i++)this.cars.push(car(spec(i),meet.x-18+i*12,meet.z-48,Math.PI*.42))
     for (let i = 0; i < 32; i++) {
       const id = i % 4
       this.cars.push(
@@ -273,7 +341,7 @@ export class City {
     this.active = this.cars[0]
     this.active.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true)
     const body = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic().enabledTranslations(true, false, true).lockRotations().setCanSleep(false),
+      RAPIER.RigidBodyDesc.dynamic().lockRotations().setCanSleep(false),
     )
     this.walker = { x: 0, z: 0, yaw: 0, body, speed: 0, stride: 0, facing: 0 }
     this.heading = 0
@@ -282,8 +350,8 @@ export class City {
     for (const b of blocks)
       for (const s of [-1, 1])
         for (let j = -1; j <= 1; j++) {
-          box(b.x + j * 45, b.z + 67.3 * s, 0.31, 0.31)
-          box(b.x + 67.3 * s, b.z + j * 45, 0.31, 0.31)
+          if(!entryGap(b.x+j*45,b.z+67.3*s))box(b.x + j * 45, b.z + 67.3 * s, 0.31, 0.31)
+          if(!entryGap(b.x+67.3*s,b.z+j*45))box(b.x + 67.3 * s, b.z + j * 45, 0.31, 0.31)
         }
     for (const { px, pz } of signalPoles) box(px, pz, 0.16, 0.16, 5.3)
     for (const { a, lane, sign } of streetSigns) {
@@ -297,6 +365,7 @@ export class City {
           box(b.x + 65 * side, b.z + j, 0.32, 0.32, 4)
         }
     this.traffic = []
+    this.cells = new Map()
     for (let i = 0; i < 18; i++) {
       const x = streets[i % 6],
         z = streets[(i * 3 + Math.floor(i / 6)) % 6],
@@ -328,8 +397,20 @@ export class City {
   get player() {
     return this.active || this.walker
   }
+  get covered() {
+    const p=this.player
+    return inTunnel(p) || inGarage(p)&&p.x>=222
+  }
+  get atShop() {
+    return this.active && inGarage(this.active) && distance(this.active,workshop)<14 && this.active.speed<1
+  }
+  get atMeet() {
+    return this.active && distance(this.active,meet)<56 && !this.job && this.active.speed<2
+  }
   get nearest() {
-    return this.cars.reduce((a, b) => (distance(this.player, a) < distance(this.player, b) ? a : b))
+    const p=this.player
+    const gap=c=>Math.hypot(p.x-c.x,p.z-c.z,p.y-c.y)
+    return this.cars.reduce((a,b)=>gap(a)<gap(b)?a:b)
   }
   get onFootGoal() {
     return !!this.job?.walks?.includes(this.step)
@@ -347,7 +428,7 @@ export class City {
   interact() {
     const p = this.player
     if (this.active) {
-      if (p.speed > 2.7 || p.grounded < 3 || p.y > 1) {
+      if (p.speed > 2.7 || p.grounded < 3 || p.y > 1 || Math.abs(p.pitch)>.06) {
         this.notify('停车后再下车')
         return
       }
@@ -356,7 +437,7 @@ export class City {
       )
       const spot = spots.find(
         (q) =>
-          !this.world.intersectionWithShape({ x: q.x, y: 0.9, z: q.z }, rotation(0), new RAPIER.Ball(0.38)),
+          !this.world.intersectionWithShape({ x: q.x, y: p.y+.39, z: q.z }, rotation(0), new RAPIER.Ball(0.38)),
       )
       if (!spot) {
         this.notify('车门被挡住了')
@@ -369,12 +450,13 @@ export class City {
       p.brake = false
       this.heading = this.walker.facing = p.yaw
       this.walker.body.setEnabled(true)
-      moveBody(this.walker, spot.x, spot.z, this.heading)
+      moveBody(this.walker, spot.x, spot.z, this.heading,p.y+.39)
       this.active = null
+      this.section=null
       this.notify('方向键移动 · Shift 奔跑 · 靠近停放的车按 F')
     } else {
       const car = this.nearest
-      if (distance(car, p) > 3.45) {
+      if (distance(car, p) > 3.45 || Math.abs(car.y-p.y)>2) {
         this.notify('靠近小地图上的车再按 F')
         return
       }
@@ -387,7 +469,7 @@ export class City {
         side: (p.z - car.z) * Math.cos(car.yaw) - (p.x - car.x) * Math.sin(car.yaw) > 0 ? 1 : -1,
       }
       car.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true)
-      this.notify('已驾驶 ' + car.spec.name)
+      this.notify(car===this.secret?'发现隐藏座驾 · 满改 Strada LM':'已驾驶 ' + car.spec.name)
     }
     this.look = 0
   }
@@ -398,7 +480,7 @@ export class City {
     let back = desired
     for (const offset of [-0.34, 0, 0.34]) {
       const ray = new RAPIER.Ray(
-        { x: p.x - s * offset, y: this.active ? p.y + 1 : 1.5, z: p.z + c * offset },
+        { x: p.x - s * offset, y: p.y+(this.active?1:.6), z: p.z + c * offset },
         { x: -c, y: 0, z: -s },
       )
       const hit = this.world.castRay(ray, back, true, RAPIER.QueryFilterFlags.ONLY_FIXED)
@@ -408,6 +490,7 @@ export class City {
   }
   resetCar() {
     this.transition = null
+    this.section=null
     this.impact = 0
     const p = this.player,
       x = nearestStreet(p.x),
@@ -424,9 +507,15 @@ export class City {
     this.step = 0
     this.waypoint = null
     this.airtime = 0
+    this.score = 0
     this.deadline = this.elapsed + this.job.limit
     if (this.job.escape) this.alert(2)
     this.notify(this.job.lines?.[0] ?? this.job.brief, 5)
+  }
+  endJob() {
+    if(this.rival)this.world.removeRigidBody(this.rival.body)
+    this.rival=null
+    this.job=null
   }
   alert(level) {
     this.wanted = clamp(Math.max(level, this.wanted), 1, 3)
@@ -461,7 +550,7 @@ export class City {
     const p = this.player,
       job = this.job
     if (this.wanted) {
-      const closest = Math.min(...this.patrol.map((c) => distance(p, c)))
+      const closest = Math.abs(p.y-.6)>3?Infinity:Math.min(...this.patrol.map((c) => distance(p, c)))
       this.escape = closest > 130 ? this.escape + dt : 0
       this.capture = closest < 7 && p.speed < 3 ? this.capture + dt : Math.max(0, this.capture - dt * 2)
       if (this.escape >= 6) {
@@ -470,60 +559,134 @@ export class City {
       }
       if (this.capture >= 4) {
         this.clearPatrol()
-        this.job = null
+        this.endJob()
         this.notify(job ? '已被截停 · 任务中断' : '已被截停')
         return
       }
     }
     if (!job) {
-      if (this.waypoint && distance(p, this.waypoint) < 9) {
+      if (this.waypoint && distance(p, this.waypoint) < 9 && Math.abs(p.y-(this.waypoint.y??0))<2) {
         this.waypoint = null
         this.notify('已到达目的地')
       }
       return
     }
     if (this.elapsed > this.deadline) {
-      this.job = null
+      this.endJob()
       this.notify('任务超时，可在地图重新接取')
       return
     }
     if (this.fleeing) return
+    if(job.drift){
+      if(!this.active || distance(p,meet)>54)return
+      if(p.speed>30/3.6 && Math.abs(p.drift)>.17 && p.grounded>=3)
+        this.score+=Math.abs(p.drift)*p.speed*12*dt
+      if(this.score<job.drift)return
+    }
+    if(this.rival && this.rival.x>=job.points[1].x-12){
+      this.endJob()
+      this.notify('阿岚先到终点 · 约战失败')
+      return
+    }
     if (job.jump === this.step) {
       if (this.active && !p.grounded && Math.abs(p.z - ramp.z) < 6 && p.x > ramp.x && p.x < -150)
         this.airtime += dt
       if (this.airtime < 0.15 || p.grounded !== 4 || Math.abs(p.roll) > 0.45) return
     }
-    if (distance(p, this.objective) > (this.onFootGoal ? 3 : 12) || this.onFootGoal === !!this.active) return
+    if (distance(p, this.objective) > (job.drift?54:this.onFootGoal ? 3 : 12) || this.onFootGoal === !!this.active) return
+    if(Math.abs(p.y-(this.objective.y??0))>2 && job.jump!==this.step+1)return
+    if(job.speed&&this.step===1&&p.speed*3.6<job.speed){
+      this.notify('未达到 110 km/h · 加速通过测速点',1)
+      return
+    }
+    if(job.duel&&this.step===0){
+      if(Math.cos(p.yaw)<.8 || p.speed>3){
+        this.notify('车头朝东，在起点停稳后发车',1)
+        return
+      }
+      this.rival=agent(this.world,p.x,Math.abs(p.z-320)>3?320:327,0)
+      this.rival.finish=point(485,this.rival.z)
+      this.notify('约战开始 · 沿南城路向东冲刺')
+    }
     this.step++
     if (job.chase === this.step) this.alert(2)
     if (this.step === job.points.length) {
       this.reward = job
-      this.job = null
+      this.endJob()
       this.notify(`任务完成 · ${job.name}  +${job.prize} CR`, 4)
     } else if (job.lines) this.notify(job.lines[this.step], 5)
-    else
+    else if(!job.duel)
       this.notify(this.onFootGoal ? '下车步行到标记点取信' : this.active ? '已通过检查点' : '已取信，回到车上')
+  }
+  timeSection(prevZ) {
+    const p=this.active
+    if(this.section?.until && this.elapsed>=this.section.until)this.section=null
+    if(Math.abs(p.x-speedTrap.x)>=8 || Math.abs(p.y-speedTrap.y)>2){
+      if(!this.section?.until)this.section=null
+      return
+    }
+    // Interpolate gate crossings within the physics step, including the finish.
+    const dz=p.z-prevZ
+    const crossing=z=>this.elapsed-(p.z-z)/dz*dt
+    const [north,south]=speedGates
+    const dir=prevZ<north.z&&p.z>=north.z?1:prevZ>south.z&&p.z<=south.z?-1:0
+    if(dir){
+      const [start,end]=dir>0?[north,south]:[south,north]
+      this.section={dir,start:crossing(start.z),end:end.z,remaining:sectionLength,average:0}
+    }
+    const run=this.section
+    if(!run||run.until)return
+    const remaining=(run.end-p.z)*run.dir
+    if(remaining>sectionLength || remaining>run.remaining+2){
+      this.section=null
+      this.notify('驶离测速方向 · 区间计时取消')
+      return
+    }
+    run.remaining=Math.max(0,Math.min(run.remaining,remaining))
+    const finish=remaining<=0
+    const seconds=(finish?crossing(run.end):this.elapsed)-run.start
+    if(seconds>0)run.average=(sectionLength-run.remaining)*3.6/seconds
+    if(finish){
+      run.until=this.elapsed+6
+      run.record=run.average>this.sectionBest
+      if(run.record)this.sectionBest=run.average
+    }
   }
   update(input) {
     this.elapsed = ++this.tick * dt
+    if(this.aids.cycle){
+      this.phase=(this.weather+this.elapsed/180)%4
+      this.rain=1-Math.min(1,Math.abs(this.phase-3))
+      this.grip=1-.3*this.rain
+    }
     if (this.transition && this.elapsed - this.transition.start >= 0.84) this.transition = null
     this.cooldown -= dt
     this.impact = Math.max(0, this.impact - 3 * dt)
     const p = this.player
     if (this.active) drive(p.body, p, this, input)
     else {
-      const forward = Number(!!input.gas) - Number(!!input.brake),
+      const forward = (input.gas||0) - (input.brake||0),
         right = input.turn
-      const speed = input.run ? 7.5 : 4.3
+      const speed = (input.run ? 7.5 : 4.3)*Math.min(1,Math.hypot(forward,right))
+      if(input.look)this.heading+=input.look*dt*2.8
       if (forward || right) p.yaw = this.heading + Math.atan2(right, forward)
+      const y=p.body.linvel().y
       p.body.setLinvel(
         forward || right
-          ? { x: speed * Math.cos(p.yaw), y: 0, z: speed * Math.sin(p.yaw) }
-          : { x: 0, y: 0, z: 0 },
+          ? { x: speed * Math.cos(p.yaw), y, z: speed * Math.sin(p.yaw) }
+          : { x: 0, y, z: 0 },
         true,
       )
       p.facing += clamp(wrap(p.yaw - p.facing), -12 * dt, 12 * dt)
       p.stride += dt * p.speed * 2.25
+    }
+    // A 32 m cell and its neighbours cover the full 18 m following distance.
+    for(const cell of this.cells.values())cell.length=0
+    for(const car of this.traffic){
+      const key=Math.floor(car.x/32)+64*Math.floor(car.z/32)
+      car.cell=key
+      if(!this.cells.has(key))this.cells.set(key,[])
+      this.cells.get(key).push(car)
     }
     for (const car of this.traffic) {
       if (distance(car, car.path[car.index]) < 13) car.index = (car.index + 1) % 4
@@ -559,21 +722,31 @@ export class City {
       if (yieldToPlayer) pace = Math.min(pace, Math.max(0, gap - 6))
       const c = Math.cos(car.yaw),
         s = Math.sin(car.yaw)
-      for (const other of this.traffic) {
-        const a = other.x - car.x,
-          b = other.z - car.z,
-          d = a * c + b * s
-        if (d > 0 && d < 18 && Math.abs(a * s - b * c) < 2.2) pace = Math.min(pace, Math.max(0, d - 5.5))
+      for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+        const nearby=this.cells.get(car.cell+i+j*64)
+        if(!nearby)continue
+        for (const other of nearby) {
+          const a = other.x - car.x,
+            b = other.z - car.z,
+            d = a * c + b * s
+          if (d > 0 && d < 18 && Math.abs(a * s - b * c) < 2.2) pace = Math.min(pace, Math.max(0, d - 5.5))
+        }
       }
       steer(car, target, pace)
     }
+    if(this.rival)steer(this.rival,this.rival.finish,41)
     for (const car of this.patrol) {
       if (this.tick % 20 === 0 || distance(car, car.target) < 8) {
-        const lead = car === this.patrol[0] ? 0 : Math.min(54, p.speed * 1.4, distance(car, p) * 0.42)
+        const intercept=car===this.patrol[2] && p.speed>12
+        const lead = car === this.patrol[0] ? 0 : intercept?Math.min(155,p.speed*3):Math.min(54, p.speed * 1.4, distance(car, p) * 0.42)
         const next = point(
           clamp(p.x + Math.cos(p.yaw) * lead, -edge, edge),
           clamp(p.z + Math.sin(p.yaw) * lead, -edge, edge),
         )
+        if(intercept){
+          next.x=nearestStreet(next.x)
+          next.z=nearestStreet(next.z)
+        }
         car.target = route(car, next)[0]
       }
       const gap = distance(p, car),
@@ -587,9 +760,14 @@ export class City {
     }
     const before = p.body.linvel()
     this.world.step()
-    if (this.active) syncCar(p.body, p)
+    if (this.active) {
+      const prevZ=p.z
+      syncCar(p.body, p)
+      this.timeSection(prevZ)
+    }
     for (const car of this.traffic) syncCar(car.body, car)
     for (const car of this.patrol) syncCar(car.body, car)
+    if(this.rival)syncCar(this.rival.body,this.rival)
     if (this.active) {
       const hit = impact(p.body, p, before)
       p.distance += p.speed * dt
@@ -599,6 +777,7 @@ export class City {
     } else {
       const pos = p.body.translation()
       p.x = pos.x
+      p.y = pos.y
       p.z = pos.z
       p.speed = Math.hypot(before.x, before.z)
     }

@@ -4,7 +4,10 @@ import { Race } from './src/race.js'
 import { circuits } from './src/track.js'
 import { initPhysics,dt,torque } from './src/physics.js'
 import { spec,factory,newProfile,events,purchase,complete } from './src/career.js'
-import { City,jobs,route,signal,ramp,blocks } from './src/city.js'
+import { City,jobs,route,signal,ramp,blocks,navigation } from './src/city.js'
+import { ring,ringIndex,workshop,garageMouth,meet,speedGates } from './src/roads.js'
+import { Controller } from './src/gamepad.js'
+import { wiperPhase } from './src/effects.js'
 
 await initPhysics()
 const gas={gas:true,turn:0},idle={gas:false,brake:false,turn:0}
@@ -209,4 +212,186 @@ test('story checkpoints require walking and escaping before payout',t=>{
     }
     assert.equal(city.reward,job)
   }
+})
+
+test('time trial reuses a lap across sessions without adding an opponent',t=>{
+  const a=session(t,{solo:true,trial:true})
+  finish(a)
+  const ghost=structuredClone(a.trial.best)
+  assert.equal(ghost.time,a.elapsed)
+  const b=session(t,{solo:true,trial:true,ghost})
+  assert.equal(b.cars.length,1)
+  for(const time of [0,ghost.time/2,ghost.time-.001]){
+    a.replay.seek(time)
+    const pose=b.trial.at(time)
+    assert.ok(Math.hypot(pose.x-a.replay.player.x,pose.z-a.replay.player.z)<.01)
+  }
+  run(b,1);run(b,3,gas)
+  assert.ok(b.trial.delta>.9)
+  assert.equal(b.trial.at(ghost.time),null)
+  assert.equal(a.trial.at(ghost.time),null)
+})
+test('route hint follows the yellow line, including exits and underground access',()=>{
+  const guide=navigation({x:-248,z:5},jobs[4].points[0])
+  assert.equal(guide.meters,1049)
+  assert.equal(guide.turn,'89 m 左转')
+  const tunnel=jobs[7].points[1]
+  assert.equal(navigation({x:165,y:11.51,z:-400},tunnel).turn,'')
+  assert.equal(navigation({x:248,y:-4.29,z:80},tunnel).path[1],garageMouth)
+  assert.equal(navigation({x:160,y:.51,z:80},workshop).meters,92)
+})
+test('north ramp connects to the high speed tunnel through the bank of buildings',t=>{
+  const c=session(t,{},true),p=c.player
+  p.body.setTranslation({x:1,y:.51,z:-400},true)
+  c.accept(7)
+  run(c,.1)
+  while(!c.reward && c.elapsed<42){
+    const i=ringIndex(p),q=ring[(i+4)%ring.length],dx=q.x-p.x,dz=q.z-p.z
+    const angle=Math.atan2(dz*Math.cos(p.yaw)-dx*Math.sin(p.yaw),dx*Math.cos(p.yaw)+dz*Math.sin(p.yaw))
+    const speed=i>=227?34:21
+    c.update({turn:Math.max(-1,Math.min(1,angle*3.4)),gas:p.speed<speed,brake:p.speed>speed+1})
+  }
+  assert.equal(c.reward,jobs[7])
+  assert.ok(c.covered && p.y>11 && p.speed*3.6>=110 && p.grounded===4)
+  assert.equal(p.damage,0)
+  while(p.z<205 && c.elapsed<52)c.update({turn:0,gas:p.speed<35})
+  assert.ok(c.sectionBest>100 && c.section.until>c.elapsed)
+  assert.equal(c.reward,jobs[7])
+})
+test('drive down the workshop ramp, park, leave the car and re-enter below grade',t=>{
+  const c=session(t,{},true),p=c.player
+  p.body.setTranslation({x:160,y:.51,z:80},true)
+  for(let i=0;i<1200;i++)c.update({turn:0,gas:p.x<244&&p.speed<12,brake:p.x>=244})
+  assert.ok(c.covered&&c.atShop&&p.y< -4&&p.grounded===4)
+  c.interact();run(c,1)
+  assert.ok(!c.active && c.walker.y< -3)
+  c.interact()
+  assert.equal(c.active,p)
+})
+test('street drift needs contact and motion, cancelling removes the rival',t=>{
+  const c=session(t,{},true),p=c.player
+  c.accept(8)
+  Object.assign(p,meet,{speed:16,drift:.45,grounded:0})
+  c.objectives()
+  assert.equal(c.score,0)
+  p.grounded=4
+  for(let i=0;i<600;i++)c.objectives()
+  assert.equal(c.reward,jobs[8])
+  c.reward=null
+  c.accept(9)
+  Object.assign(p,c.objective,{speed:0,yaw:0})
+  c.objectives()
+  const body=c.rival.body
+  c.endJob()
+  assert.ok(!body.isValid()&&!c.job&&!c.reward)
+})
+test('the rival can finish from either start lane and can be beaten',t=>{
+  for(const [z,input] of [[325,idle],[320,idle],[325,gas]]){
+    const c=session(t,{},true)
+    c.player.body.setTranslation({x:-80,y:.51,z},true)
+    c.accept(9)
+    run(c,.1)
+    assert.ok(c.rival)
+    for(let i=0;i<20/dt && c.job;i++)c.update(input)
+    assert.ok(!c.job&&!c.rival)
+    assert.equal(c.reward,input===gas?jobs[9]:null)
+  }
+})
+test('weather cycle changes grip, fixed weather stays unchanged',t=>{
+  const c=session(t,{weather:2,aids:{cycle:1}},true)
+  c.tick=180/dt-1
+  c.update(idle)
+  assert.equal(c.phase,3);assert.equal(c.grip,.7)
+  c.tick=360/dt-1
+  c.update(idle)
+  assert.equal(c.phase,0);assert.equal(c.grip,1)
+  const fixed=session(t,{weather:1},true)
+  fixed.tick=360/dt-1
+  fixed.update(idle)
+  assert.equal(fixed.phase,1)
+})
+
+test('standard pad uses analog triggers, stick dead zone and single button presses',()=>{
+  const pad={axes:[.11,-.57,.57,0],buttons:Array.from({length:16},()=>({pressed:false,value:0}))}
+  const controller=new Controller()
+  pad.buttons[7].value=.52
+  pad.buttons[5].pressed=true
+  const a=controller.read(pad,false)
+  assert.equal(a.turn,0)
+  assert.ok(Math.abs(a.gas-.5)<1e-6)
+  assert.ok(Math.abs(a.look-.5)<1e-6)
+  assert.deepEqual(a.pressed,[5])
+  assert.deepEqual(controller.read(pad,false).pressed,[])
+  pad.buttons[7].value=0
+  pad.buttons[5].pressed=false
+  pad.buttons[6].value=.28
+  assert.equal(controller.read(pad,false).gas,0)
+  pad.buttons[5].pressed=true
+  const b=controller.read(pad,true)
+  assert.ok(Math.abs(b.gas-.5)<1e-6 && Math.abs(b.brake-.25)<1e-6)
+  assert.deepEqual(b.pressed,[5])
+  const pulses=[],motor={playEffect:(type,params)=>pulses.push([type,params])}
+  for(const now of [0,20,130])controller.vibrate(motor,{impact:.6,player:{slip:0}},now)
+  assert.equal(pulses.length,2)
+  assert.equal(pulses[0][1].strongMagnitude,.6)
+})
+test('partial throttle, braking and walking change the actual speed',t=>{
+  const full=session(t,{solo:true}),light=session(t,{solo:true}),braking=session(t,{solo:true})
+  run(full,2,gas);run(light,2,{gas:.25,turn:0});run(braking,2,gas)
+  assert.ok(light.player.speed>0 && light.player.speed<full.player.speed*.65)
+  run(full,.5,{brake:true,turn:0});run(braking,.5,{brake:.2,turn:0})
+  assert.ok(braking.player.speed>full.player.speed+2)
+  const city=session(t,{},true)
+  city.interact()
+  run(city,.2,{gas:.5,turn:0,look:.5})
+  assert.ok(Math.abs(city.player.speed-2.15)<.01 && city.heading>.25)
+})
+test('rain shelter applies on successive laps and in playback, wipers follow replay time',t=>{
+  const r=session(t,{course:1,solo:true,weather:3})
+  for(const session of [r,r.replay]){
+    for(const [d,covered] of [[510,false],[605,true],[810,false]]){
+      session.player.distance=r.circuit.length+d
+      assert.equal(session.covered,covered)
+    }
+  }
+  assert.ok(Math.abs(wiperPhase(.45)-wiperPhase(2.25))<1e-6)
+})
+test('section times interpolate both crossings and preserve the faster result in either direction',t=>{
+  const c=session(t,{},true),p=c.player
+  Object.assign(p,{x:404,y:11.51})
+  const cross=(time,from,to)=>{
+    c.elapsed=time
+    p.z=to
+    c.timeSection(from)
+  }
+  cross(1,-200.1,-199.9)
+  cross(6,-.2,0)
+  assert.equal(c.section.remaining,200)
+  cross(11,199.95,200.15)
+  const best=1440/(10-dt*.25)
+  assert.ok(Math.abs(c.sectionBest-best)<1e-6 && c.section.record)
+  cross(12,201,201.1)
+  assert.equal(c.section.until,17)
+  cross(16,200.1,199.9)
+  cross(28,-199.9,-200.1)
+  assert.ok(Math.abs(c.section.average-120)<1e-6 && !c.section.record)
+  assert.ok(Math.abs(c.sectionBest-best)<1e-6)
+  assert.equal(c.reward,null)
+  assert.equal(navigation({x:0,z:0,y:.51},speedGates[1]).path.at(-1),speedGates[1])
+})
+test('section excludes the road below, wrong lane, U-turns and resets',t=>{
+  const c=session(t,{sectionBest:96},true),p=c.player
+  function enter(x,y){
+    Object.assign(p,{x,y,z:-199.95})
+    c.timeSection(-200.1)
+  }
+  enter(400,.51);assert.equal(c.section,null)
+  enter(410,11.51);assert.equal(c.section,null)
+  enter(400,11.51);assert.ok(c.section)
+  p.z=-160;c.timeSection(-160.1)
+  p.z=-163;c.timeSection(-162.9)
+  assert.equal(c.section,null)
+  enter(400,11.51);c.resetCar()
+  assert.equal(c.section,null)
+  assert.equal(c.sectionBest,96)
 })
