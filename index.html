@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <title>Solo Racing · 蔚蓝海岸</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%23fe263c' d='M1 34 15 6h10L11 34zm14 0L29 6h10L25 34z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+  <main id="home">
+    <div id="locationArt"></div>
+    <header>
+      <div class="logo" aria-label="Solo Racing">
+        <svg viewBox="0 0 58 32" fill="currentColor"><path d="M0 31 16 1h9L9 31zm14 0L30 1h9L23 31zm14 0L44 1h14L42 31z"/></svg>
+        <b>SOLO<span>RACING</span></b>
+      </div>
+      <div class="tabs">
+        <button id="courses"><i data-icon="flag"></i>赛道</button>
+        <button id="garage"><i data-icon="car"></i>车库</button>
+        <button id="career"><i data-icon="cup"></i>生涯</button>
+      </div>
+      <nav>
+        <button class="icon" id="sound" aria-label="静音" title="静音" data-icon="volume"></button>
+        <button class="icon" id="settings" aria-label="游戏设置" title="游戏设置" data-icon="settings"></button>
+        <button class="icon" id="expand" aria-label="全屏" title="全屏" data-icon="expand"></button>
+      </nav>
+    </header>
+    <section class="event">
+      <div class="eyebrow">COSTA AZZURRA</div>
+      <h1></h1>
+      <div class="meta"><span><i data-icon="pin"></i><span id="region"></span></span><span><i data-icon="road"></i><span id="distance"></span></span><button id="weather"></button></div>
+      <div class="actions">
+        <button id="start" class="primary"><i data-icon="flag"></i><strong>开始比赛</strong><i data-icon="fast"></i></button>
+        <button id="help"><i data-icon="gamepad"></i>操作说明</button>
+      </div>
+      <button id="vehicle"></button>
+    </section>
+    <footer>
+      <div class="options">
+        <button id="mode"><i data-icon="cup"></i><span>比赛模式<b></b></span><i data-icon="down"></i></button>
+        <button id="laps"><i data-icon="repeat"></i><span>比赛圈数<b></b></span><i data-icon="down"></i></button>
+        <button id="difficulty"><i data-icon="levels"></i><span>对手难度<b></b></span><i data-icon="down"></i></button>
+      </div>
+      <div class="record"><svg class="map" viewBox="0 0 195 79"></svg><span><small><i data-icon="timer"></i>最佳圈速</small><b id="best"></b></span></div>
+    </footer>
+  </main>
+  <section id="game" hidden>
+    <canvas id="view"></canvas>
+    <section id="showroom" hidden>
+      <div class="shop-title"><button class="icon" id="leaveGarage" aria-label="退出车库" data-icon="left"></button>赛车车库</div>
+      <aside id="catalog"></aside>
+      <div id="turntable"><i data-icon="repeat"></i>拖动旋转车身</div>
+      <div id="models"></div>
+    </section>
+    <div id="hud">
+      <div class="ranking"><span id="position"></span><span id="lap"></span></div>
+      <div class="timing"><b id="clock"></b><span id="previous"></span></div>
+      <div class="tools"><button class="icon" id="camera" aria-label="切换视角" data-icon="camera"></button><button class="icon" id="pause" aria-label="暂停" data-icon="pause"></button></div>
+      <svg class="map" id="radar" viewBox="0 0 195 79"></svg>
+      <div class="speedometer"><div id="gear"></div><b id="speed"></b><small>km/h</small><div class="meter"><div id="rpm"></div></div></div>
+      <div id="gap"></div><div id="sectors"></div><div id="aids"></div><div id="signals"></div><div id="count"></div><div id="hint"></div><div id="flash"></div>
+      <div class="touch"><button data-key="KeyA" data-icon="left" aria-label="左转"></button><button data-key="KeyD" data-icon="right" aria-label="右转"></button><button data-key="KeyQ">−</button><button data-key="KeyE">+</button><button data-key="Space">手刹</button><button data-key="KeyX">倒车</button><button data-key="KeyS">刹车</button><button data-key="KeyW">油门</button></div>
+    </div>
+    <section id="playback" hidden>
+      <span>赛事回放</span>
+      <div><button id="playToggle"></button><input aria-label="回放进度" type="range" id="seek" min="0" step="0.01"><b id="playTime"></b><button id="playCam"></button><button id="playRate">1×</button><button id="playExit">退出回放</button></div>
+    </section>
+  </section>
+  <dialog id="modal"><button class="icon" id="close" aria-label="关闭" data-icon="close"></button><h2></h2><div id="content"></div></dialog>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

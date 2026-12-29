@@ -1,0 +1,23 @@
+{
+  "name": "solo-racing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "test": "node --test",
+    "assets": "node scripts/assets.js"
+  },
+  "dependencies": {
+    "@dimforge/rapier2d-compat": "^0.19.3",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "draco3dgltf": "^1.5.7",
+    "ktx2-encoder": "^0.6.0",
+    "vite": "7.3.8",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}

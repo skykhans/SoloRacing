@@ -1,0 +1,313 @@
+import {createView} from './view.js'
+import {Race} from './race.js'
+import {initPhysics,dt} from './physics.js'
+import {circuits} from './track.js'
+import {newProfile,events,complete,spec,conditions,recordKey} from './career.js'
+import {openGarage,money} from './garage.js'
+import {icon} from './icons.js'
+import {Engine} from './audio.js'
+
+const $=id=>document.getElementById(id)
+const modal=$('modal'),content=$('content'),engine=new Engine(),keys=new Set()
+const options={mode:['单人竞速','计时挑战'],laps:['1 圈','2 圈','3 圈','5 圈'],difficulty:['简单','普通','困难'],
+  camera:['追尾视角','远距视角','车头视角','驾驶舱'],manual:['自动','手动'],quality:['流畅','精细'],weather:conditions}
+const settings={mode:0,laps:2,difficulty:1,camera:0,sound:1,hint:1,manual:0,steering:1,abs:1,tcs:1,esc:1,weather:0,course:0,quality:1,mirror:0,
+  ...JSON.parse(localStorage.getItem('solo.settings'))}
+const profile=JSON.parse(localStorage.getItem('solo.profile'))??newProfile()
+const legacy=Number(localStorage.getItem('solo.best'))
+if(legacy && !profile.records['0-0'])profile.records['0-0']=legacy
+const save=()=>localStorage.setItem('solo.profile',JSON.stringify(profile))
+const activeCar=()=>spec(profile.selected,profile.garage[profile.selected])
+const selected=()=>circuits[settings.course]
+const best=(id,weather)=>profile.records[recordKey(id,weather)]
+const physics=initPhysics()
+let state='home',race,view,refreshGarage,eventId,config,reward,countdown,lastFrame,accumulator,frameId,shift=0
+const dot=(color,r)=>`<circle r="${r}" fill="${color}" stroke="white" stroke-width="1.7"/>`
+function locate(node,circuit,distance) {
+  const [x,y]=circuit.mapPoint(circuit.track(distance))
+  node.setAttribute('cx',x);node.setAttribute('cy',y)
+}
+function map(c) {
+  return `<path d="${c.mapPath}" stroke="#1018278a" stroke-width="7" fill="none"/><path d="${c.mapPath}" stroke="white" stroke-width="3.4" fill="none"/>`
+}
+function time(seconds) {
+  const ms=Math.floor(seconds*1000),pad=(n,w=2)=>String(n).padStart(w,'0')
+  return `${pad(Math.floor(ms/60000))}:${pad(Math.floor(ms/1000)%60)}.${pad(ms%1000,3)}`
+}
+for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon)
+function sync() {
+  const c=selected(),location=$('locationArt'),vehicle=activeCar(),pb=best(c.id,settings.weather)
+  document.title=`Solo Racing · ${c.name}`
+  document.querySelector('h1').textContent=c.name
+  document.querySelector('.eyebrow').textContent=c.title.toUpperCase()
+  location.dataset.course=c.id
+  $('region').textContent=c.region
+  $('distance').textContent=(c.length/1000).toFixed(2)+' km'
+  $('weather').innerHTML=icon(['sun','dusk','moon','rain'][settings.weather])+conditions[settings.weather]+icon('down')
+  $('vehicle').innerHTML=icon('car')+`<b>${vehicle.name}</b> ${vehicle.hp} hp`+icon('right')
+  const diagram=document.querySelector('.record .map')
+  diagram.innerHTML=map(c)+dot('#ff1f39',5.5)
+  locate(diagram.lastElementChild,c,0)
+  for(const name of ['mode','laps','difficulty'])$(name).querySelector('b').textContent=options[name][settings[name]]
+  $('difficulty').disabled=!!settings.mode
+  if(settings.mode)$('difficulty').querySelector('b').textContent='无对手'
+  $('sound').innerHTML=icon(settings.sound?'volume':'mute')
+  $('sound').title=$('sound').ariaLabel=settings.sound?'静音':'开启声音'
+  $('best').textContent=pb?time(pb):'--:--.---'
+}
+sync()
+function change(key,index) {
+  settings[key]=index
+  localStorage.setItem('solo.settings',JSON.stringify(settings))
+  if(state==='home')sync()
+}
+function panel(title,html,closable=true,wide=false) {
+  modal.querySelector('h2').textContent=title
+  content.innerHTML=html
+  modal.classList.toggle('wide',wide)
+  $('close').style.display=closable?'':'none'
+  if(!modal.open)modal.showModal()
+  modal.scrollTop=0
+}
+function closePanel() {
+  if(state==='finished')return
+  if(state==='paused')resume()
+  else modal.close()
+}
+$('close').onclick=closePanel
+modal.oncancel=e=>{e.preventDefault();closePanel()}
+modal.onclick=e=>{if(e.target===modal&&!modal.matches(':hover'))closePanel()}
+for(const [key,title] of Object.entries({mode:'比赛模式',laps:'比赛圈数',difficulty:'对手难度',weather:'天气与时间'})) {
+  $(key).onclick=()=>{
+    panel(title,options[key].map((v,i)=>`<button class="${i===settings[key]?'active':''}">${v}${i===settings[key]?'<span>✓</span>':''}</button>`).join(''))
+    Array.from(content.children).forEach((node,i)=>node.onclick=()=>{change(key,i);modal.close()})
+  }
+}
+$('courses').onclick=()=>{
+  panel('选择赛道',circuits.map(c=>`<button class="entry ${c.id===settings.course?'active':''}"><span>${c.name}<small>${c.description} · ${(c.length/1000).toFixed(2)} km</small></span><svg class="map" viewBox="0 0 195 79">${map(c)}</svg></button>`).join(''),true,true)
+  Array.from(content.children).forEach((node,i)=>node.onclick=()=>{
+    if(settings.course!==i){settings.weather=circuits[i].weather;change('course',i)}
+    modal.close()
+  })
+}
+$('career').onclick=()=>{
+  panel('车手生涯',`<div class="balance">完赛 ${profile.completed}　冠军 ${profile.wins}<b>${money(profile.credits)}</b></div>`+
+    events.map((event,id)=>{
+      const course=circuits[event.stages?.[profile.round]??event.course]
+      const stage=event.stages?`第 ${profile.round+1} 站 · ${profile.points[0]} 分 · `:''
+      const earned=id<profile.level
+      return `<button class="entry" data-event="${id}" ${id>profile.level?'disabled':''}>
+        <span>${event.name}<small>${stage}${course.name} · ${event.laps} 圈</small><small>${event.goal}</small></span>
+        <b>${earned?'✓ 已通过':id>profile.level?'未解锁':'+'+money(event.prize)}</b></button>`
+    }).join('')+`<p>依次通过挑战可解锁下一站和首次通关奖金。冠军联赛前三名各得 10、7、5 分，后三名各得 3、2、1 分，须独占积分榜首。</p>
+    <div class="medals">${profile.medals.map(m=>`<span>${icon('cup')}${m}</span>`).join('')}</div>`,true,true)
+  for(const b of content.querySelectorAll('[data-event]'))b.onclick=()=>launch(+b.dataset.event)
+}
+$('help').onclick=()=>{
+  const guides=[['加速 / 刹车','W S','↑ ↓'],['左右转向','A D','← →'],['倒车','X'],['手刹','Space'],['降挡 / 升挡','Q E'],['切换视角','C'],['车身复位','R'],['暂停 / 继续','Esc']]
+  panel('操作说明',guides.map(([action,...buttons])=>`<div class="line">${action}<span>${buttons.map(key=>`<kbd>${key}</kbd>`).join(' / ')}</span></div>`).join('')+
+    '<p>绿线加速，黄线收油，红线刹车。低速时按住 X 倒车，W 切回前进挡。在设置中可关闭转向辅助、改用手动挡。触屏长按踏板和方向键。</p>')
+}
+function preferences() {
+  const labels={camera:'驾驶视角',manual:'换挡模式',steering:'转向辅助',hint:'动态行车线',mirror:'常开后视镜',abs:'防抱死 ABS',tcs:'牵引力控制 TCS',esc:'车身稳定 ESC',sound:'比赛音效'}
+  if(state==='home')labels.quality='画面质量'
+  return `<div class="prefs">${Object.entries(labels).map(([key,label])=>`<label>${label}<select name="${key}">${(options[key]??['关闭','开启']).map((v,i)=>`<option ${settings[key]===i?'selected':''}>${v}</option>`).join('')}</select></label>`).join('')}</div>`
+}
+content.onchange=e=>change(e.target.name,e.target.selectedIndex)
+$('settings').onclick=()=>panel('游戏设置',preferences(),true,true)
+$('sound').onclick=()=>change('sound',1-settings.sound)
+$('expand').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
+document.onfullscreenchange=()=>{
+  $('expand').innerHTML=icon(document.fullscreenElement?'shrink':'expand')
+  $('expand').title=$('expand').ariaLabel=document.fullscreenElement?'退出全屏':'全屏'
+}
+function screen(mode) {
+  state=mode
+  $('home').hidden=mode==='home'
+    ?false:true
+  $('game').hidden=mode==='home'
+  $('showroom').hidden=mode!=='garage'
+  $('hud').hidden=mode!=='running'
+  $('playback').hidden=mode!=='replay'
+}
+async function load(action) {
+  if(state==='loading')return
+  state='loading';modal.close()
+  panel('正在载入','<div class="loading"></div>',false)
+  try {
+    view??=await createView($('view'))
+    await physics
+    modal.close()
+    action()
+  } catch(error) {
+    home()
+    panel('无法载入比赛','<p>请检查 WebGL 2 硬件加速和本地游戏文件。</p>')
+    console.error(error)
+  }
+}
+$('garage').onclick=$('vehicle').onclick=()=>load(()=>{
+  screen('garage')
+  refreshGarage=openGarage(view,profile,save,home)
+})
+window.addEventListener('resize',()=>{if(state==='garage')refreshGarage()})
+function launch(id) {
+  eventId=id
+  const event=events[id]
+  if(event) {
+    const course=event.stages?.[profile.round]??event.course
+    config={...event,course,weather:event.weather??circuits[course].weather}
+  } else config={solo:!!settings.mode,laps:parseInt(options.laps[settings.laps]),difficulty:settings.difficulty,course:settings.course,weather:settings.weather}
+  start()
+}
+function start() {
+  engine.start()
+  load(()=>{
+    race?.dispose()
+    race=new Race({...config,vehicle:activeCar(),aids:settings})
+    view.setGrid(race,!!settings.quality)
+    const label=events[eventId]?.name??'计时挑战'
+    $('radar').innerHTML=map(race.circuit)+race.others.map(()=>dot('#1b314d',3.5)).join('')+dot('#ff1634',5.4)
+    $('position').innerHTML=config.solo?label:`名次 <b></b> / ${race.cars.length}`
+    $('lap').innerHTML=`圈数 <b></b> / ${race.laps}`
+    $('signals').innerHTML='<i></i>'.repeat(5)
+    countdown=3/dt;accumulator=0
+    screen('running');draw();beginFrames()
+  })
+}
+function home() {
+  if(race){race.dispose();race=null}
+  if(engine.ctx)engine.stop()
+  modal.close();screen('home');sync()
+}
+function results() {
+  state='finished'
+  const result=config.solo?'计时挑战':`第 ${race.place} 名 / ${race.cars.length}`
+  const laps=race.times.map((t,i)=>`<div class="line"><span>第 ${i+1} 圈　<b>${time(t)}</b><small>${race.sectors.slice(i*3,i*3+3).map((s,j)=>`S${j+1}　${s.time.toFixed(3)}`).join('　')}</small></span></div>`).join('')
+  panel('比赛结束',`<div class="balance">${result}<b>${time(race.elapsed)}</b></div><div class="balance">${reward.result}<b>+${money(reward.amount)}</b></div>
+    ${reward.earned.length?`<p>新成就　${reward.earned.join(' · ')}</p>`:''}${laps}
+    <button class="go">${eventId===undefined?'再跑一次':'返回生涯'}</button><button id="watch">观看回放</button><button id="exit">返回主菜单</button>`,false,true)
+  content.querySelector('.go').onclick=eventId===undefined?start:()=>{home();$('career').click()}
+  $('watch').onclick=watch
+  $('exit').onclick=home
+}
+function clearInputs(){keys.clear();shift=0}
+function pause() {
+  if(state!=='running')return
+  state='paused';cancelAnimationFrame(frameId);clearInputs();engine.stop()
+  panel('比赛暂停',preferences()+'<button class="go">继续比赛</button><button id="restart">重新开始</button><button id="exit">返回主菜单</button>',true,true)
+  content.querySelector('.go').onclick=resume
+  $('restart').onclick=start;$('exit').onclick=home
+}
+function resume() {
+  modal.close();engine.start()
+  race.aids={...settings}
+  state='running';beginFrames()
+}
+function beginFrames(){lastFrame=performance.now();frameId=requestAnimationFrame(frame)}
+function camera(){change('camera',(settings.camera+1)%options.camera.length)}
+$('camera').onclick=camera
+$('pause').onclick=pause
+$('start').onclick=()=>launch()
+window.addEventListener('blur',pause)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()})
+function press(code) {
+  if(code==='KeyC')camera()
+  if(code==='KeyR'&&!countdown)race.resetCar()
+  if(code==='KeyE'||code==='KeyQ')shift=code==='KeyE'?1:-1
+  keys.add(code)
+}
+window.addEventListener('keydown',e=>{
+  if(modal.open)return
+  if(e.code==='Escape') {
+    if(state==='running'){e.preventDefault();pause()}
+    else if(state==='garage')home()
+    else if(state==='replay')$('playExit').click()
+    return
+  }
+  if(state==='home'&&e.code==='Enter'&&document.activeElement===document.body)launch()
+  if(state!=='running')return
+  if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault()
+  if(!e.repeat)press(e.code)
+})
+window.addEventListener('keyup',e=>keys.delete(e.code))
+for(const b of document.querySelectorAll('[data-key]')) {
+  b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);press(b.dataset.key)}
+  b.onlostpointercapture=()=>keys.delete(b.dataset.key)
+}
+const pressed=(a,b)=>keys.has(a)||keys.has(b)
+function draw() {
+  const p=race.player,rev=p.rpm/p.spec.redline,c=race.circuit,elapsed=race.elapsed
+  view.render(race,settings.camera,settings)
+  engine.update(race,settings.sound)
+  $('hud').classList.toggle('mirror',!!settings.mirror||settings.camera===3)
+  $('hud').classList.toggle('manual',!!settings.manual)
+  $('signals').hidden=elapsed>.8
+  if(elapsed<=.8)for(const [i,light] of Array.from($('signals').children).entries())light.className=!countdown?'green':countdown<=(3-i*.5)/dt?'red':''
+  $('count').textContent=countdown?Math.ceil(countdown*dt):elapsed<.8?'GO!':''
+  if(!config.solo)$('position').firstElementChild.textContent=race.place
+  $('lap').firstElementChild.textContent=Math.min(race.times.length+1,race.laps)
+  $('clock').textContent=time(race.finished?race.times.at(-1):elapsed-race.lapStart)
+  const pb=best(c.id,race.weather),gap=race.gap
+  $('previous').textContent=race.times.length?'上一圈  '+time(race.times.at(-1)):pb?'最佳  '+time(pb):''
+  $('gap').textContent=gap?`${gap.ahead?'领先':'落后'} ${gap.time.toFixed(2)} s`:events[eventId]?.name??''
+  $('sectors').textContent=race.sectors.slice(-3).map((s,i)=>`S${(Math.max(0,race.sectors.length-3)+i)%3+1}  ${s.time.toFixed(3)}`).join('   ')
+  $('gear').textContent=p.gear<0?'R':p.gear
+  $('speed').textContent=Math.round(p.speed*3.6)
+  $('aids').textContent=[settings.manual?'MT':'AT',p.abs?'ABS':'',p.tcs?'TCS':'',p.esc?'ESC':''].filter(Boolean).join('  ')
+  $('rpm').style.width=(rev*100)+'%';$('rpm').style.background=rev>.92?'#ff223b':'white'
+  $('flash').style.opacity=race.impact
+  $('hint').textContent=Math.abs(p.angle)>1.7?'逆向行驶 · R 复位':settings.hint&&p.speed>c.targetSpeed(p.distance,10.4*race.grip)?'减速入弯':''
+  race.cars.forEach(car=>{
+    const marker=$('radar').children[car.id===0?race.cars.length+1:car.id+1]
+    if(car.retired)marker.style.display='none'
+    else locate(marker,c,car.distance)
+  })
+}
+function frame(now) {
+  accumulator+=Math.min((now-lastFrame)/1000,.2);lastFrame=now
+  const input={gas:pressed('KeyW','ArrowUp'),brake:pressed('KeyS','ArrowDown'),slide:keys.has('Space'),reverse:keys.has('KeyX'),
+    turn:Number(pressed('KeyD','ArrowRight'))-Number(pressed('KeyA','ArrowLeft')),shift}
+  const laps=race.times.length
+  while(accumulator>=dt) {
+    if(countdown>0)countdown--
+    else {race.update(input);shift=input.shift=0}
+    accumulator-=dt
+  }
+  if(laps<race.times.length) {
+    const key=recordKey(race.circuit.id,race.weather),lap=race.times.at(-1)
+    if(!profile.records[key]||lap<profile.records[key]){profile.records[key]=lap;save()}
+  }
+  draw()
+  if(race.finished){
+    clearInputs();engine.stop()
+    reward=complete(profile,race,eventId);save();results()
+  }else frameId=requestAnimationFrame(frame)
+}
+function watch() {
+  modal.close();screen('replay')
+  const replay=race.replay,seek=$('seek'),modes=['赛道机位','俯视跟拍','追尾视角','远距视角','车头视角','驾驶舱']
+  let t=0,prev=performance.now(),playing=true,rate=1,mode=0
+  seek.max=replay.duration
+  function show(){
+    replay.seek(t);seek.value=t
+    $('playTime').textContent=time(t)
+    $('playCam').textContent=modes[mode]
+    $('playToggle').textContent=playing?'暂停':'播放'
+    view.render(replay,(mode+4)%6,settings,true)
+  }
+  function tick(now){
+    if(playing) {
+      t=Math.min(t+(now-prev)*.001*rate,replay.duration)
+      if(t===replay.duration)playing=false
+      show()
+    }
+    prev=now;frameId=requestAnimationFrame(tick)
+  }
+  seek.oninput=()=>{t=+seek.value;show()}
+  $('playCam').onclick=()=>{mode=(mode+1)%6;show()}
+  $('playRate').textContent='1×'
+  $('playRate').onclick=()=>{rate=rate===2?.5:rate*2;$('playRate').textContent=rate+'×'}
+  $('playToggle').onclick=()=>{if(t===replay.duration)t=0;playing=!playing;show()}
+  $('playExit').onclick=()=>{cancelAnimationFrame(frameId);$('playback').hidden=true;results()}
+  frameId=requestAnimationFrame(tick)
+}
